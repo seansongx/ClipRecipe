@@ -5,6 +5,8 @@ pub mod desktop;
 pub mod ffmpeg;
 pub mod fsutil;
 pub mod jobs;
+#[cfg(target_os = "macos")]
+mod menu;
 pub mod model;
 pub mod net;
 pub mod pipeline;
@@ -63,6 +65,11 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             desktop::on_second_instance(app, argv, cwd)
         }));
+    }
+    // macOS 菜单栏用中文（代替 Tauri 自带的英文默认菜单）
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(menu::app_menu);
     }
     builder
         .plugin(window_state_plugin())

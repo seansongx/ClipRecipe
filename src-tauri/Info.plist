@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 由 Tauri 合并进 macOS 应用的 Info.plist。界面只有中文：声明简体中文为开发语言与唯一的本地化，
+     系统提供的界面（打开 / 保存面板、菜单里系统自己加的项、权限提示）因此显示中文，而不是退回英文。 -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh-Hans</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+	</array>
+</dict>
+</plist>

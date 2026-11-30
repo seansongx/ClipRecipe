@@ -351,6 +351,8 @@ export interface FfmpegStatus {
   source: FfmpegSource;
   /** 当前 FFmpeg 有 whisper 滤镜（语音生成字幕的内置引擎） */
   whisper: boolean;
+  /** 找到了版本太旧（低于 7.0）的 ffmpeg 时的说明：程序目录 / PATH 里的已跳过，环境变量指定的仍在使用 */
+  tooOld: string | null;
   managed: ManagedFfmpegStatus;
 }
 

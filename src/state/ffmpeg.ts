@@ -140,7 +140,9 @@ export const useFfmpeg = create<FfmpegState>((set, get) => ({
 export function autoDownloadIfMissing(status: FfmpegStatus | null): void {
   if (!status || status.available || !status.managed.supported) return;
   if (useFfmpeg.getState().download.kind !== "idle") return;
-  useLog.getState().add("info", `未找到 FFmpeg，开始自动下载 FFmpeg ${status.managed.pinnedVersion}（约 ${formatSize(status.managed.downloadSize)}）`);
+  // 跳过了版本太旧的 ffmpeg 时说明原因（tooOld 里有路径与版本）
+  const reason = status.tooOld ? `${status.tooOld}；` : "未找到 FFmpeg，";
+  useLog.getState().add("info", `${reason}开始自动下载 FFmpeg ${status.managed.pinnedVersion}（约 ${formatSize(status.managed.downloadSize)}）`);
   void useFfmpeg.getState().startDownload();
 }
 

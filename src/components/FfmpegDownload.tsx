@@ -82,8 +82,13 @@ export function FfmpegMissingBanner() {
       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <p className="font-medium">
-          {running ? "正在下载 FFmpeg，完成后即可导入和处理视频" : "未找到 FFmpeg，暂时无法导入和处理视频"}
+          {running
+            ? "正在下载 FFmpeg，完成后即可导入和处理视频"
+            : status.tooOld
+              ? "系统中的 FFmpeg 版本太旧，暂时无法导入和处理视频"
+              : "未找到 FFmpeg，暂时无法导入和处理视频"}
         </p>
+        {status.tooOld && <p className="text-muted-foreground">{status.tooOld}</p>}
         {managed.supported ? (
           <>
             <p className="text-muted-foreground">

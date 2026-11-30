@@ -87,6 +87,7 @@ function missingStatus(real: FfmpegStatus | null): FfmpegStatus {
     error: "ffmpeg：无法启动（program not found）",
     source: "missing",
     whisper: false,
+    tooOld: null,
     managed: {
       supported: true,
       unsupportedReason: null,

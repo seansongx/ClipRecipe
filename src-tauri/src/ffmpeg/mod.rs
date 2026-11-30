@@ -66,12 +66,41 @@ pub struct ManagedCopy {
     pub outdated: bool,
 }
 
+/// 支持的最低 FFmpeg 主版本。多个工具用 `-/filter_complex <文件>` 从文件读取滤镜图（FFmpeg 7.0 起才有），
+/// 更旧的版本会报 `Unrecognized option '/filter_complex'`。Ubuntu 24.04 的 apt 版是 6.1。
+pub const MIN_FFMPEG_MAJOR: u32 = 7;
+
+/// 找到了但版本低于 [`MIN_FFMPEG_MAJOR`] 的 ffmpeg。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TooOld {
+    pub path: PathBuf,
+    pub major: u32,
+}
+
+impl TooOld {
+    /// 给用户看的说明。`used`：仍在使用（环境变量明确指定）还是已跳过。
+    pub fn note(&self, used: bool) -> String {
+        let action = if used {
+            "仍按环境变量 CLIPRECIPE_FFMPEG 使用，部分工具会失败"
+        } else {
+            "已忽略"
+        };
+        format!(
+            "{} 的版本是 {}.x，太旧（需要 {MIN_FFMPEG_MAJOR}.0 以上），{action}",
+            self.path.display(),
+            self.major
+        )
+    }
+}
+
 /// [`locate_detailed`] 的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Located {
     pub paths: FfmpegPaths,
     pub source: FfmpegSource,
     pub managed: Option<ManagedCopy>,
+    /// 版本太旧的 ffmpeg：程序目录 / PATH 里的被跳过；环境变量指定的仍使用，只在这里报告
+    pub too_old: Option<TooOld>,
 }
 
 /// 查找时可用的各个位置（由环境决定；测试中直接构造）。
@@ -88,6 +117,8 @@ pub struct Search {
     pub system_path: bool,
     /// 开发构建的 node_modules 二进制（只在调试构建与测试中有值）
     pub dev: Option<FfmpegPaths>,
+    /// 读取 ffmpeg 主版本的方法（`None` 时不检查版本；测试里可换成假的）
+    pub major_version: Option<fn(&Path) -> Option<u32>>,
 }
 
 /// 端到端测试：设为 1 时不查找程序目录、PATH 与 node_modules（模拟“没有 FFmpeg”的电脑）。只在 `e2e-hooks` 构建中存在。
@@ -108,6 +139,7 @@ impl Search {
             exe_dir: current_exe_dir(),
             system_path: true,
             dev: dev_binaries(),
+            major_version: Some(cached_major_version),
         };
         #[cfg(feature = "e2e-hooks")]
         if std::env::var_os(E2E_ISOLATE_ENV).is_some_and(|v| v == "1") {
@@ -182,10 +214,21 @@ pub fn locate_in(search: &Search) -> Located {
         dir: copy.dir.clone(),
         outdated: *outdated,
     });
-    let found = |paths: FfmpegPaths, source: FfmpegSource| Located {
+    // 程序目录与 PATH 里的 ffmpeg 可能是用户另装的旧版：低于 MIN_FFMPEG_MAJOR 时记下并跳过。
+    // 读不出版本（如自己编译的 git 版本）时照常使用。
+    let check = |ffmpeg: &Path| -> Option<TooOld> {
+        let major = (search.major_version?)(ffmpeg)?;
+        (major < MIN_FFMPEG_MAJOR).then(|| TooOld {
+            path: ffmpeg.to_path_buf(),
+            major,
+        })
+    };
+    let mut too_old: Option<TooOld> = None;
+    let found = |paths: FfmpegPaths, source: FfmpegSource, too_old: Option<TooOld>| Located {
         paths,
         source,
         managed: managed_copy.clone(),
+        too_old,
     };
     let which_if = |name: &str| search.system_path.then(|| which(name)).flatten();
 
@@ -194,34 +237,79 @@ pub fn locate_in(search: &Search) -> Located {
         let ffprobe = sibling_ffprobe(&ffmpeg)
             .or_else(|| which_if("ffprobe"))
             .unwrap_or_else(|| PathBuf::from("ffprobe"));
-        return found(FfmpegPaths { ffmpeg, ffprobe }, FfmpegSource::Env);
+        // 明确指定的总是使用，太旧时只报告
+        let old = check(&ffmpeg);
+        return found(FfmpegPaths { ffmpeg, ffprobe }, FfmpegSource::Env, old);
     }
     if let Some((copy, _)) = &managed {
-        return found(copy.paths.clone(), FfmpegSource::Managed);
+        return found(copy.paths.clone(), FfmpegSource::Managed, None);
     }
     if let Some(dir) = &search.exe_dir {
         let ffmpeg = dir.join(format!("ffmpeg{EXE_SUFFIX}"));
         let ffprobe = dir.join(format!("ffprobe{EXE_SUFFIX}"));
         if ffmpeg.is_file() && ffprobe.is_file() {
-            return found(FfmpegPaths { ffmpeg, ffprobe }, FfmpegSource::Bundled);
+            match check(&ffmpeg) {
+                None => return found(FfmpegPaths { ffmpeg, ffprobe }, FfmpegSource::Bundled, None),
+                old => too_old = old,
+            }
         }
     }
     if let Some(ffmpeg) = which_if("ffmpeg") {
-        let ffprobe = sibling_ffprobe(&ffmpeg)
-            .or_else(|| which_if("ffprobe"))
-            .unwrap_or_else(|| PathBuf::from("ffprobe"));
-        return found(FfmpegPaths { ffmpeg, ffprobe }, FfmpegSource::Path);
+        match check(&ffmpeg) {
+            None => {
+                let ffprobe = sibling_ffprobe(&ffmpeg)
+                    .or_else(|| which_if("ffprobe"))
+                    .unwrap_or_else(|| PathBuf::from("ffprobe"));
+                return found(FfmpegPaths { ffmpeg, ffprobe }, FfmpegSource::Path, too_old);
+            }
+            old => too_old = too_old.or(old),
+        }
     }
     if let Some(dev) = &search.dev {
-        return found(dev.clone(), FfmpegSource::Dev);
+        return found(dev.clone(), FfmpegSource::Dev, too_old);
     }
+    // 没找到可用的。跳过了旧版时命令名 `ffmpeg` 仍会被系统解析到它，`status` 因此报告不可用。
     found(
         FfmpegPaths {
             ffmpeg: PathBuf::from("ffmpeg"),
             ffprobe: which_if("ffprobe").unwrap_or_else(|| PathBuf::from("ffprobe")),
         },
         FfmpegSource::Missing,
+        too_old,
     )
+}
+
+/// 从 `ffmpeg -version` 的首行读主版本：`ffmpeg version 6.1.1-3ubuntu5 …` → 6，`n7.0.2` → 7；
+/// git 构建（`N-112345-g…`、`git-2024-…`）等读不出时为 `None`。
+pub fn parse_major_version(version_line: &str) -> Option<u32> {
+    let version = version_line.split("version ").nth(1)?;
+    let version = version.strip_prefix('n').unwrap_or(version);
+    let digits: String = version.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() || !version[digits.len()..].starts_with('.') {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// 运行 `ffmpeg -version` 读主版本。`locate` 每次调用都会查找，所以按（路径、大小、修改时间）缓存，
+/// 文件换了才重新运行。
+fn cached_major_version(ffmpeg: &Path) -> Option<u32> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type Key = (PathBuf, u64, Option<std::time::SystemTime>);
+    static CACHE: OnceLock<Mutex<HashMap<Key, Option<u32>>>> = OnceLock::new();
+
+    let meta = std::fs::metadata(ffmpeg).ok()?;
+    let key = (ffmpeg.to_path_buf(), meta.len(), meta.modified().ok());
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(major) = cache.lock().ok()?.get(&key) {
+        return *major;
+    }
+    let major = version_line(ffmpeg)
+        .ok()
+        .and_then(|l| parse_major_version(&l));
+    cache.lock().ok()?.insert(key, major);
+    major
 }
 
 fn sibling_ffprobe(ffmpeg: &Path) -> Option<PathBuf> {
@@ -269,6 +357,8 @@ pub struct FfmpegStatus {
     pub source: FfmpegSource,
     /// 当前 FFmpeg 是否有 `whisper` 滤镜（`tool.subtitle-asr` 的内置引擎）
     pub whisper: bool,
+    /// 找到了版本太旧的 ffmpeg 时的说明（跳过了，或环境变量指定的仍在使用）
+    pub too_old: Option<String>,
     /// 应用内下载
     pub managed: ManagedStatus,
 }
@@ -342,9 +432,15 @@ impl FfmpegStatus {
             error: Some(error),
             source: located.source,
             whisper: false,
+            too_old: too_old_note(&located),
             managed: ManagedStatus::for_located(&located),
         }
     }
+}
+
+fn too_old_note(located: &Located) -> Option<String> {
+    let used = located.source == FfmpegSource::Env;
+    located.too_old.as_ref().map(|old| old.note(used))
 }
 
 /// 检测 ffmpeg 与 ffprobe 是否都能启动，并报告来源、应用内下载的状态。
@@ -360,8 +456,16 @@ pub fn status() -> FfmpegStatus {
         error: None,
         source: located.source,
         whisper: false,
+        too_old: too_old_note(&located),
         managed: ManagedStatus::for_located(&located),
     };
+    // 跳过了旧版又没有别的：命令名 `ffmpeg` 由系统按 PATH 解析，仍会启动那个旧版，不能算可用
+    if located.source == FfmpegSource::Missing {
+        if let Some(note) = &status.too_old {
+            status.error = Some(note.clone());
+            return status;
+        }
+    }
     match version_line(&paths.ffmpeg) {
         Ok(line) => status.version = Some(line),
         Err(e) => {
@@ -535,6 +639,7 @@ mod tests {
             exe_dir: Some(dir.0.join("exe")),
             system_path: false,
             dev: Some(dev.clone()),
+            major_version: None,
         };
         let located = locate_in(&search);
         assert_eq!((&located.paths, located.source), (&env, FfmpegSource::Env));
@@ -598,6 +703,86 @@ mod tests {
         let located = locate_in(&search);
         assert_eq!(located.paths, pinned);
         assert!(!located.managed.unwrap().outdated);
+    }
+
+    #[test]
+    fn major_version_parsing() {
+        let line =
+            |v: &str| format!("ffmpeg version {v} Copyright (c) 2000-2026 the FFmpeg developers");
+        assert_eq!(parse_major_version(&line("6.1.1-3ubuntu5")), Some(6));
+        assert_eq!(
+            parse_major_version(&line("9.0.2-essentials_build-www.gyan.dev")),
+            Some(9)
+        );
+        assert_eq!(parse_major_version(&line("n7.0.2")), Some(7));
+        assert_eq!(parse_major_version(&line("10.1")), Some(10));
+        // git 构建、看不懂的格式：不判断
+        assert_eq!(parse_major_version(&line("N-118000-g1234abcd")), None);
+        assert_eq!(parse_major_version(&line("git-2026-01-01-abcdef")), None);
+        assert_eq!(parse_major_version(&line("7")), None);
+        assert_eq!(parse_major_version("something else"), None);
+    }
+
+    /// 文件名里带版本号的假 ffmpeg：`…/v6/ffmpeg` 当作 6.x
+    fn fake_major(ffmpeg: &Path) -> Option<u32> {
+        let dir = ffmpeg.parent()?.file_name()?.to_str()?;
+        dir.strip_prefix('v')?.parse().ok()
+    }
+
+    #[test]
+    fn too_old_ffmpeg_in_exe_dir_or_path_is_skipped() {
+        let dir = Dir::new("too-old");
+        let old = dir.pair("v6");
+        let new = dir.pair("v9");
+        let dev = FfmpegPaths {
+            ffmpeg: dir.0.join("dev-ffmpeg/bin/ffmpeg"),
+            ffprobe: dir.0.join("dev-ffprobe/bin/ffprobe"),
+        };
+        let mut search = Search {
+            exe_dir: Some(dir.0.join("v6")),
+            dev: Some(dev.clone()),
+            major_version: Some(fake_major),
+            ..Search::default()
+        };
+        // 程序目录里的旧版被跳过，落到下一个来源，并报告跳过了什么
+        let located = locate_in(&search);
+        assert_eq!((&located.paths, located.source), (&dev, FfmpegSource::Dev));
+        let too_old = located.too_old.expect("应报告被跳过的旧版");
+        assert_eq!((too_old.path, too_old.major), (old.ffmpeg.clone(), 6));
+
+        // 没有别的来源：Missing，仍带着说明
+        search.dev = None;
+        let located = locate_in(&search);
+        assert_eq!(located.source, FfmpegSource::Missing);
+        assert!(located.too_old.unwrap().note(false).contains("已忽略"));
+
+        // 版本够新的照常使用
+        search.exe_dir = Some(dir.0.join("v9"));
+        let located = locate_in(&search);
+        assert_eq!(
+            (&located.paths, located.source),
+            (&new, FfmpegSource::Bundled)
+        );
+        assert_eq!(located.too_old, None);
+
+        // 读不出版本的照常使用
+        search.major_version = Some(|_| None);
+        search.exe_dir = Some(dir.0.join("v6"));
+        assert_eq!(locate_in(&search).source, FfmpegSource::Bundled);
+    }
+
+    #[test]
+    fn too_old_ffmpeg_from_env_is_still_used_but_reported() {
+        let dir = Dir::new("too-old-env");
+        let old = dir.pair("v6");
+        let search = Search {
+            env_ffmpeg: Some(old.ffmpeg.clone().into_os_string()),
+            major_version: Some(fake_major),
+            ..Search::default()
+        };
+        let located = locate_in(&search);
+        assert_eq!((&located.paths, located.source), (&old, FfmpegSource::Env));
+        assert!(located.too_old.unwrap().note(true).contains("仍按环境变量"));
     }
 
     #[test]

@@ -46,7 +46,10 @@ export async function environmentInfo(): Promise<string> {
   }
   const ffmpeg = useFfmpeg.getState().status;
   if (!ffmpeg) lines.push("FFmpeg：尚未检测");
-  else if (ffmpeg.available) lines.push(`FFmpeg：${ffmpeg.version ?? "版本未知"}（来源：${SOURCE_LABELS[ffmpeg.source]}）`);
+  else if (ffmpeg.available)
+    lines.push(
+      `FFmpeg：${ffmpeg.version ?? "版本未知"}（来源：${SOURCE_LABELS[ffmpeg.source]}）${ffmpeg.tooOld ? `；${ffmpeg.tooOld}` : ""}`,
+    );
   else lines.push(`FFmpeg：未找到${ffmpeg.error ? `（${ffmpeg.error}）` : ""}`);
   const { gpu, hevc } = useSettings.getState().settings;
   const encoders = useEncoders.getState().info;

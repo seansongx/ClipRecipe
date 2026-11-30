@@ -51,9 +51,10 @@ ClipRecipe 不包含也不分发 FFmpeg，而是把它作为独立程序调用�
   下载后立即生效、无需重启。只在启动时缺少 FFmpeg（自动下载一次）或点击按钮时才会联网；请求只是普通的 GET，不带任何用户信息；会使用环境变量
   `HTTPS_PROXY` / `NO_PROXY` 设置的代理。这些 FFmpeg 构建按 GPL-3.0-or-later 授权。
 - **自行安装**：例如 Windows 上 `winget install Gyan.FFmpeg`（full 构建），让 `ffmpeg` / `ffprobe` 在 `PATH` 中，
-  或设置环境变量 `CLIPRECIPE_FFMPEG` 指向 ffmpeg 可执行文件（ffprobe 需在同一目录）。
+  或设置环境变量 `CLIPRECIPE_FFMPEG` 指向 ffmpeg 可执行文件（ffprobe 需在同一目录）。需要 FFmpeg 7.0 以上
+  （Ubuntu 24.04 用 apt 装的 6.1 不行，程序会忽略它并提示下载）。
 
-查找顺序：`CLIPRECIPE_FFMPEG` → 应用内下载的副本 → 程序所在目录 → `PATH`。设置 → 关于 中可以看到实际使用的 FFmpeg、
+查找顺序：`CLIPRECIPE_FFMPEG` → 应用内下载的副本 → 程序所在目录 → `PATH`（后两处低于 7.0 的会被跳过）。设置 → 关于 中可以看到实际使用的 FFmpeg、
 来源与可用的硬件编码器。
 
 部分功能依赖 FFmpeg 的编译选项：字幕烧录需要 libass，HDR 转 SDR 需要 zimg（`zscale`），这些应用内下载的构建都有。

@@ -674,6 +674,12 @@ function FfmpegRow({ ffmpeg }: { ffmpeg: FfmpegStatus | null }) {
           <p className="text-xs text-muted-foreground">来源：{SOURCE_LABELS[ffmpeg.source]}</p>
           <p className="text-xs text-muted-foreground">{ffmpeg.path}</p>
           <p className="text-xs text-muted-foreground">{ffmpeg.ffprobePath}</p>
+          {ffmpeg.tooOld && (
+            <p className="flex items-start gap-1 text-xs text-warning">
+              <TriangleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
+              {ffmpeg.tooOld}
+            </p>
+          )}
           {!ffmpeg.whisper && (
             <p className="text-xs text-muted-foreground">
               没有 whisper 滤镜：“语音生成字幕”需改用 whisper-cli，或使用带 whisper 的完整版 FFmpeg。

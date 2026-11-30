@@ -89,11 +89,11 @@ function FfmpegStatus() {
     <>
       {status.available ? (
         <span>
-          FFmpeg {/version\s+(\d[\w.]*)/.exec(status.version ?? "")?.[1] ?? ""} · {SOURCE_LABELS[status.source]}
+          FFmpeg {/version\s+n?(\d[\w.]*)/.exec(status.version ?? "")?.[1] ?? ""} · {SOURCE_LABELS[status.source]}
         </span>
       ) : (
         <span className="flex items-center gap-1 text-warning">
-          <CircleAlert className="size-3" aria-hidden /> 未找到 FFmpeg
+          <CircleAlert className="size-3" aria-hidden /> {status.tooOld ? "FFmpeg 版本太旧" : "未找到 FFmpeg"}
         </span>
       )}
       <Divider />

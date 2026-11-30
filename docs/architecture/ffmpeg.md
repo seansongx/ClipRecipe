@@ -12,10 +12,15 @@
   `npm run sync-ffmpeg-manifest` → 用新的 node_modules 跑一遍 `cargo test`（会用到新构建）并检查 essentials 缺少的功能是否变化 →
   提交 package.json、package-lock.json 与清单。已下载旧版本的用户在设置页看到“可更新”（旧版本仍然可用），点击后下载新版本，
   成功后删除旧版本目录。
-- **查找顺序**（`ffmpeg::locate_detailed`，每次调用重新查找、不缓存）：`CLIPRECIPE_FFMPEG` → 托管副本（固定版本；只有更旧的
+- **查找顺序**（`ffmpeg::locate_detailed`，每次调用重新查找、不缓存路径）：`CLIPRECIPE_FFMPEG` → 托管副本（固定版本；只有更旧的
   版本时也使用并标记 `outdated`）→ 程序所在目录 → `PATH` → 仅调试构建与测试：仓库 `node_modules/@seankit/ffmpeg-<平台>/bin`
   与 `ffprobe-<平台>/bin`（两个目录，`npm install` 即可运行程序与测试）。`ffmpeg_status` 报告 `source`（env / managed /
-  bundled / path / dev / missing）、版本、`whisper`（有无 whisper 滤镜）与 `managed`（能否下载、大小、已下载的版本、可否更新）。
+  bundled / path / dev / missing）、版本、`whisper`（有无 whisper 滤镜）、`tooOld` 与 `managed`（能否下载、大小、已下载的版本、可否更新）。
+- **最低版本**（`MIN_FFMPEG_MAJOR` = 7）：多个工具用 `-/filter_complex <文件>`，FFmpeg 7.0 起才支持。程序目录与 `PATH` 里的
+  ffmpeg 主版本低于 7 时跳过、继续找下一处，`tooOld` 写明跳过了哪个；都没有时 `source` 为 missing、`available` 为 false
+  （命令名 `ffmpeg` 仍会被系统解析到那个旧版，所以不能按“能启动”算可用），界面走“缺少 FFmpeg”的流程（自动下载、提示里说明是版本太旧）。
+  `CLIPRECIPE_FFMPEG` 指定的旧版仍使用，只在设置页提示。版本读自 `ffmpeg -version` 首行，按（路径、大小、修改时间）缓存；
+  读不出（git 构建）时照常使用。
 - **托管目录**：`<应用本地数据目录>/ffmpeg/<FFmpeg 版本>/`（Windows：`%LOCALAPPDATA%\com.xiaofany.cliprecipe\ffmpeg\9.0.2\`），
   ffmpeg 与 ffprobe 在同一目录，另有 `receipt.json`（版本、平台、实际下载地址、tgz 与可执行文件的哈希和大小、安装时间）。
   设置了 `CLIPRECIPE_CONFIG_DIR` 时改为 `<它>/ffmpeg`；`cargo test` 不登记根目录，因此测试永远不碰真实的数据目录。

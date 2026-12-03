@@ -198,6 +198,37 @@ fn stop_and_cancel_task_leave_no_output() {
 }
 
 #[test]
+fn cancelling_waiting_task_preserves_source_with_deletion_enabled() {
+    let paths = ffmpeg_paths();
+    let dir = TempDir::new("cancel-before-delete");
+    let first = dir.join("src/first.mp4");
+    let waiting = dir.join("src/waiting.mp4");
+    make_clip(&paths, &first, &Clip::default());
+    std::fs::copy(&first, &waiting).unwrap();
+    let settings = Settings {
+        parallel: 1,
+        delete_source: true,
+        delete_to_trash: false,
+        ..Settings::default()
+    };
+    let c = collector();
+    let handle = jobs::start(
+        config(&paths, Recipe::default(), settings, &dir.join("out")),
+        vec![task("first", &first), task("waiting", &waiting)],
+        Arc::clone(&c.sink),
+    );
+    assert!(handle.cancel_task("waiting"));
+    let summary = handle.wait();
+    assert_eq!((summary.done, summary.failed, summary.cancelled), (1, 0, 1));
+    assert!(!first.exists());
+    assert!(waiting.is_file());
+    assert_eq!(dir.file_names("out"), ["first.mp4"]);
+    assert!(!c.snapshot().iter().any(|event| matches!(event,
+        JobEvent::TaskState { task_id, state: TaskState::Running, .. } if task_id == "waiting"
+    )));
+}
+
+#[test]
 fn naming_collisions_rename_or_overwrite() {
     let paths = ffmpeg_paths();
     let dir = TempDir::new("naming");

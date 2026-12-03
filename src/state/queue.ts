@@ -69,6 +69,7 @@ interface QueueState {
   /** 正在导入时的进度；total 为 0 表示正在展开文件夹 */
   importing: ImportProgress | null;
   running: boolean;
+  stopRequested: boolean;
   lastRun: RunStats | null;
   /** 本次运行已完成的输出（“完成后打开输出文件夹”用；完成后移除的任务也算在内） */
   runOutputs: string[];
@@ -89,8 +90,8 @@ interface QueueState {
   anchor: string | null;
   /** single：只选这一行；toggle：加选 / 取消（Ctrl）；range：从锚点到这一行（Shift） */
   select: (id: string, mode: "single" | "toggle" | "range") => void;
-  selectAll: () => void;
-  invertSelection: () => void;
+  selectAll: (scope?: QueueItem[]) => void;
+  invertSelection: (scope?: QueueItem[]) => void;
   clearSelection: () => void;
   setImportProgress: (progress: ImportProgress) => void;
 
@@ -110,6 +111,8 @@ interface QueueState {
 }
 
 let nextId = 1;
+// 后端在探测编码器后才安装本批的运行句柄。等待期间的取消 / 停止要送到这一批。
+let startingJobs: ReturnType<typeof startJobs> | null = null;
 const newId = () => `t${Date.now().toString(36)}-${nextId++}`;
 
 function patchItem(items: QueueItem[], id: string, patch: Partial<QueueItem>): QueueItem[] {
@@ -121,6 +124,7 @@ export const useQueue = create<QueueState>((set, get) => ({
   selected: new Set(),
   importing: null,
   running: false,
+  stopRequested: false,
   lastRun: null,
   runOutputs: [],
   runIds: [],
@@ -223,7 +227,13 @@ export const useQueue = create<QueueState>((set, get) => ({
   },
 
   remove: (ids) => {
-    const drop = new Set(ids.filter((id) => get().items.find((i) => i.id === id)?.state !== "running"));
+    const requested = new Set(ids);
+    const drop = new Set<string>();
+    for (const item of get().items) {
+      if (!requested.has(item.id)) continue;
+      if (item.state === "waiting") void get().cancel(item.id);
+      else if (item.state !== "running") drop.add(item.id);
+    }
     const selected = new Set([...get().selected].filter((id) => !drop.has(id)));
     set({ items: get().items.filter((item) => !drop.has(item.id)), selected });
   },
@@ -249,10 +259,10 @@ export const useQueue = create<QueueState>((set, get) => ({
     else selected.add(id);
     set({ selected, anchor: id });
   },
-  selectAll: () => set({ selected: new Set(get().items.map((i) => i.id)) }),
-  invertSelection: () => {
+  selectAll: (scope = get().items) => set({ selected: new Set(scope.map((i) => i.id)) }),
+  invertSelection: (scope = get().items) => {
     const current = get().selected;
-    set({ selected: new Set(get().items.filter((i) => !current.has(i.id)).map((i) => i.id)) });
+    set({ selected: new Set(scope.filter((i) => !current.has(i.id)).map((i) => i.id)) });
   },
   clearSelection: () => set({ selected: new Set() }),
   setImportProgress: (progress) => {
@@ -313,9 +323,10 @@ export const useQueue = create<QueueState>((set, get) => ({
   },
 
   start: async (recipe) => {
+    if (get().running) return;
+    if (!(await requireFfmpeg("开始处理"))) return;
     const { items, running } = get();
     if (running) return;
-    if (!(await requireFfmpeg("开始处理"))) return;
     const log = useLog.getState();
     const { settings } = useSettings.getState();
 
@@ -341,6 +352,7 @@ export const useQueue = create<QueueState>((set, get) => ({
     const ids = new Set(tasks.map((t) => t.id));
     set({
       running: true,
+      stopRequested: false,
       lastRun: null,
       runOutputs: [],
       runIds: [...ids],
@@ -361,13 +373,14 @@ export const useQueue = create<QueueState>((set, get) => ({
       ),
     });
     try {
-      const { seed } = await startJobs({
+      startingJobs = startJobs({
         tasks,
         recipe,
         settings,
         outputDir: settings.outputDir,
         startedAt: batchTime(),
       });
+      const { seed } = await startingJobs;
       log.add("debug", `随机种子：${seed}`);
     } catch (e) {
       log.add("error", `无法开始处理：${String(e)}`);
@@ -375,10 +388,14 @@ export const useQueue = create<QueueState>((set, get) => ({
         running: false,
         items: get().items.map((item) => (ids.has(item.id) ? { ...item, state: "idle" } : item)),
       });
+    } finally {
+      startingJobs = null;
     }
   },
 
   stop: async () => {
+    if (!get().running) return;
+    set({ stopRequested: true });
     const active = (i: QueueItem) => i.state === "running" || i.state === "waiting";
     // 模拟的行（lib/simulated.ts）在前端取消；只有真实的任务才通知后端
     if (get().items.some((i) => active(i) && isSimulated(i.id))) {
@@ -392,6 +409,7 @@ export const useQueue = create<QueueState>((set, get) => ({
       }
     }
     try {
+      if (startingJobs) await startingJobs;
       await stopJobs();
     } catch (e) {
       useLog.getState().add("error", `停止失败：${String(e)}`);
@@ -404,7 +422,10 @@ export const useQueue = create<QueueState>((set, get) => ({
       return;
     }
     try {
-      await cancelTask(id);
+      if (startingJobs) await startingJobs;
+      if (!(await cancelTask(id))) {
+        useLog.getState().add("warn", "任务已结束或已不在本批队列中，无法取消");
+      }
     } catch (e) {
       useLog.getState().add("error", `取消失败：${String(e)}`);
     }

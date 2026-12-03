@@ -543,7 +543,7 @@ function SoundRow() {
 function DeleteSourceRow() {
   const settings = useSettings((s) => s.settings);
   const update = useSettings((s) => s.update);
-  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useState<"enable" | "permanent" | null>(null);
   const trashId = useId();
   return (
     <Row
@@ -553,25 +553,28 @@ function DeleteSourceRow() {
       <Switch
         aria-label="处理后删除源视频"
         checked={settings.deleteSource}
-        onCheckedChange={(v) => (v ? setConfirming(true) : update({ deleteSource: false }))}
+        onCheckedChange={(v) => (v ? setPending("enable") : update({ deleteSource: false }))}
       />
       <div className="mt-1.5 flex items-center gap-1.5">
         <Checkbox
           id={trashId}
           checked={settings.deleteToTrash}
-          onCheckedChange={(v) => update({ deleteToTrash: v === true })}
+          onCheckedChange={(v) => {
+            if (!v && settings.deleteSource) setPending("permanent");
+            else update({ deleteToTrash: v === true });
+          }}
         />
         <Label htmlFor={trashId}>
           移入回收站（取消勾选则永久删除，无法恢复）
         </Label>
       </div>
-      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+      <AlertDialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>开启“处理后删除源视频”？</AlertDialogTitle>
+            <AlertDialogTitle>{pending === "permanent" ? "改为永久删除源视频？" : "开启“处理后删除源视频”？"}</AlertDialogTitle>
             <AlertDialogDescription>
               每个任务处理成功后，源视频会被
-              {settings.deleteToTrash ? "移入回收站" : "永久删除（无法恢复）"}。
+              {pending === "permanent" || !settings.deleteToTrash ? "永久删除（无法恢复）" : "移入回收站"}。
               只在输出文件完整写入后才会删除；失败或取消的任务不受影响。
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -580,11 +583,12 @@ function DeleteSourceRow() {
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                update({ deleteSource: true });
-                setConfirming(false);
+                if (pending === "permanent") update({ deleteToTrash: false });
+                if (pending === "enable") update({ deleteSource: true });
+                setPending(null);
               }}
             >
-              开启
+              {pending === "permanent" ? "确认永久删除" : "开启"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -600,7 +604,7 @@ function FinishGroup() {
   return (
     <>
       <Section title="全部完成后">
-        <Row label="全部完成后" hint="只对下一次运行有效，触发后（以及每次启动时）自动恢复为“无操作”；关机前有 30 秒倒计时可取消">
+        <Row label="全部完成后" hint="仅本批全部成功时关机或退出。失败、取消或手动停止时保留结果；本次预约在批次结束后清除。关机前有 30 秒倒计时可取消">
           <ChoiceGroup<AfterAll>
             label="全部完成后"
             value={settings.afterAll}

@@ -26,15 +26,19 @@ import { useSettings } from "./settings";
 interface ShutdownState {
   /** 关机倒计时剩余秒数；null 表示没有倒计时 */
   remaining: number | null;
-  cancel: () => void;
+  cancel: () => Promise<void>;
 }
 
 export const useShutdown = create<ShutdownState>((set) => ({
   remaining: null,
-  cancel: () => {
-    set({ remaining: null });
-    cancelShutdown().catch((e) => useLog.getState().add("error", `取消关机失败：${String(e)}`));
-    useLog.getState().add("info", "已取消关机");
+  cancel: async () => {
+    try {
+      await cancelShutdown();
+      set({ remaining: null });
+      useLog.getState().add("info", "已取消关机");
+    } catch (e) {
+      useLog.getState().add("error", `取消关机失败：${String(e)}`);
+    }
   },
 }));
 
@@ -46,17 +50,18 @@ export function folderToOpen(settings: Settings, outputs: string[]): string | nu
   return first ? dirName(first) || null : null;
 }
 
-/** 本次运行结束后要做的事（纯函数，便于检查）。只有至少完成一个任务时才打开文件夹 / 关机 / 退出。 */
+/** 有成功输出即可打开目录；仅自然结束且全部成功的批次执行关机或退出。 */
 export function finishActions(
   settings: Settings,
   stats: RunStats,
   outputs: string[],
+  stopRequested: boolean,
 ): { sound: boolean; openFolder: string | null; afterAll: AfterAll } {
   const anyDone = stats.done > 0;
   return {
     sound: settings.sound && stats.done + stats.failed > 0,
     openFolder: settings.openOutput && anyDone ? folderToOpen(settings, outputs) : null,
-    afterAll: anyDone || stats.failed > 0 ? settings.afterAll : "none",
+    afterAll: anyDone && stats.failed === 0 && stats.cancelled === 0 && !stopRequested ? settings.afterAll : "none",
   };
 }
 
@@ -112,17 +117,16 @@ function listenCountdown() {
 }
 
 /** 收到 runFinished 后调用。 */
-export function handleRunFinished(stats: RunStats, outputs: string[]) {
+export function handleRunFinished(stats: RunStats, outputs: string[], stopRequested: boolean) {
   const settings = useSettings.getState().settings;
-  const actions = finishActions(settings, stats, outputs);
+  const actions = finishActions(settings, stats, outputs, stopRequested);
   const log = useLog.getState();
   if (actions.sound) void playCompletionSound(settings.soundPath);
   if (actions.openFolder) {
     openFolder(actions.openFolder).catch((e) => log.add("warn", `无法打开输出文件夹：${String(e)}`));
   }
+  if (settings.afterAll !== "none") useSettings.getState().update({ afterAll: "none" });
   if (actions.afterAll === "none") return;
-  // 只对一次运行有效
-  useSettings.getState().update({ afterAll: "none" });
   if (actions.afterAll === "quit") {
     log.add("info", "全部完成，正在退出程序");
     setTimeout(() => void quitApp().catch(() => {}), 1500);

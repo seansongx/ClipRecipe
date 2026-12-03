@@ -131,21 +131,19 @@ impl RunHandle {
 
     /// 取消单个任务（等待中或运行中）。返回是否找到该任务。
     pub fn cancel_task(&self, id: &str) -> bool {
+        let mut pending = lock(&self.shared.pending);
+        if let Some(index) = pending.iter().position(|task| task.id == id) {
+            pending.remove(index);
+            self.shared
+                .set_state(id, TaskState::Cancelled, Vec::new(), None);
+            return true;
+        }
+        drop(pending);
         if let Some(token) = lock(&self.shared.running).get(id) {
             token.cancel();
             return true;
         }
-        let removed = {
-            let mut pending = lock(&self.shared.pending);
-            let before = pending.len();
-            pending.retain(|t| t.id != id);
-            before != pending.len()
-        };
-        if removed {
-            self.shared
-                .set_state(id, TaskState::Cancelled, Vec::new(), None);
-        }
-        removed
+        false
     }
 
     /// 插队：把一个等待中的任务移到最前面。返回是否找到该任务。
@@ -278,11 +276,14 @@ fn worker(shared: &Shared) {
         if shared.stop.is_cancelled() {
             return;
         }
-        let Some(task) = lock(&shared.pending).pop_front() else {
+        // 在放开等待队列前登记取消令牌，避免任务交接时取消请求找不到它。
+        let mut pending = lock(&shared.pending);
+        let Some(task) = pending.pop_front() else {
             return;
         };
         let token = CancelToken::new();
         lock(&shared.running).insert(task.id.clone(), token.clone());
+        drop(pending);
         // 先登记再检查，避免与 stop() 竞争时漏掉取消
         if shared.stop.is_cancelled() {
             token.cancel();
@@ -291,6 +292,11 @@ fn worker(shared: &Shared) {
         let mut outputs = Vec::new();
         let outcome = run_task(shared, &task, &token, &mut outputs);
         lock(&shared.running).remove(&task.id);
+        let outcome = if token.is_cancelled() {
+            Err(TaskError::Cancelled)
+        } else {
+            outcome
+        };
         match outcome {
             Ok(()) => {
                 finish(shared, &task, &mut outputs);

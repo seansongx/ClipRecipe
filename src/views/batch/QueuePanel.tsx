@@ -74,9 +74,10 @@ function AddMenu() {
 }
 
 /** 标题行：“更多”菜单（全选、反选、排序、清空）。 */
-function MoreMenu() {
+function MoreMenu({ filter }: { filter: StatusFilter }) {
   const count = useQueue((s) => s.items.length);
   const { selectAll, invertSelection, sortBy } = useQueue.getState();
+  const visible = () => useQueue.getState().items.filter((item) => matchesFilter(item, filter));
   const keys = useShortcutLabels();
   return (
     <DropdownMenu>
@@ -89,11 +90,11 @@ function MoreMenu() {
         </DropdownMenuTrigger>
       </Hint>
       <DropdownMenuContent align="end" className="w-auto min-w-40">
-        <DropdownMenuItem onClick={selectAll}>
+        <DropdownMenuItem onClick={() => selectAll(visible())}>
           全选
           <DropdownMenuShortcut>{keys.selectAll}</DropdownMenuShortcut>
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={invertSelection}>反选</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => invertSelection(visible())}>反选</DropdownMenuItem>
         <DropdownMenuSub>
           <DropdownMenuSubTrigger disabled={count < 2}>排序</DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="w-auto min-w-32">
@@ -179,7 +180,7 @@ export default function QueuePanel({ hover }: { hover: DropHover }) {
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <AddMenu />
-          <MoreMenu />
+          <MoreMenu filter={filter} />
         </div>
       </header>
       {items.length > 0 && (

@@ -45,6 +45,7 @@ export function initBackend(): () => void {
       handleRunFinished(
         { done: event.done, failed: event.failed, cancelled: event.cancelled },
         useQueue.getState().runOutputs,
+        useQueue.getState().stopRequested,
       );
     }
   });

@@ -32,6 +32,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { Cdp, Page, sleep, waitForPage } from "./e2e-cdp.mjs";
+import { checkQueueControls } from "./e2e-queue-controls.mjs";
 import { startFakeFfmpegServer } from "./e2e-ffmpeg-server.mjs";
 import {
   DEBUG_EXE,
@@ -2075,6 +2076,8 @@ async function debugPanelScenarios(s, media) {
   const queueFile = path.join(s.configDir, "queue.json");
   const settingsFile = path.join(s.configDir, "settings.json");
   const FAKE = /示例视频|debug-sim-/;
+
+  await scenario(s, "确认永久删除、取消选中的等待项与筛选内全选", () => checkQueueControls(s.page));
 
   await scenario(s, "调试面板：队列模拟不写进 queue.json、对模拟行的操作不发给后端，重启后没有文件缺失警告", async () => {
     let page = s.page;

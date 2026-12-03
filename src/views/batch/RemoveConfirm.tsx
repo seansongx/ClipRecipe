@@ -55,7 +55,10 @@ export function RemoveConfirmDialog() {
         <AlertDialogHeader>
           <AlertDialogTitle>{pending?.kind === "clear" ? "清空队列？" : `从队列中删除 ${count} 个任务？`}</AlertDialogTitle>
           <AlertDialogDescription>
-            只从队列中移除，不会删除磁盘上的视频文件。正在处理的任务不会被删除。
+            {pending?.kind === "clear"
+              ? "清除未运行的条目。等待中和正在处理的任务将保留。"
+              : "等待中的任务将请求取消并保留状态；正在处理的任务将保留。其余所选条目从队列移除。"}
+            移除操作不会删除磁盘上的视频文件。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="flex items-center gap-2">

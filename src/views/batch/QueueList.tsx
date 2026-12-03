@@ -511,8 +511,7 @@ function useListKeyboard(list: RefObject<HTMLUListElement | null>, visible: Queu
       return;
     }
     if (matchShortcut(native, "selectAll")) {
-      if (filtered) useQueue.setState({ selected: new Set(all.map((i) => i.id)) });
-      else queue.selectAll();
+      queue.selectAll(all);
       e.preventDefault();
       return;
     }

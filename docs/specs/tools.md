@@ -53,7 +53,7 @@ scope: 34 个独立工具（tool.*）
 | ID | 功能 | 说明 |
 |---|---|---|
 | `tool.remove-still` | 静止帧移除 | 移除画面静止的片段（`freezedetect`） |
-| `tool.remove-silence` | 静音移除 | 检测静音片段后移除或加速（`silencedetect`），拆分再合成 |
+| `tool.remove-silence` | 静音移除 | 分析当前视频的第一条音轨，按保留边距和源帧率列出实际处理区间、预计节省时长。可逐段试听原片及移除或加速后的声音，切点两侧各取最多 1.5 秒；参数或视频变化后重新分析。 |
 | `tool.smart-trim` | 智能去头尾 | 依据场景切换点判断片头片尾并去除 |
 | `tool.change-duration` | 改变视频时长 | 只修改容器里的时长元数据，实际播放内容不变（MP4 / MOV 的 mvhd；FFmpeg 系读取方仍显示真实时长） |
 

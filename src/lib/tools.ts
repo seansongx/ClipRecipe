@@ -51,6 +51,19 @@ export const stopTool = () => call<void>("stop_tool");
 export const cancelToolItem = (id: string) => call<boolean>("cancel_tool_item", { id });
 export const toolRunning = () => call<boolean>("tool_running");
 
+export interface SilenceReport {
+  duration: number;
+  outputDuration: number;
+  intervals: { start: number; end: number }[];
+}
+
+export const analyzeSilence = (request: number, path: string, params: ToolParams) =>
+  call<SilenceReport>("analyze_silence", { request, path, params });
+export const renderSilenceSample = (request: number, path: string, sample: {
+  from: number; start: number; end: number; to: number; speed: number;
+}) => call<string>("render_silence_sample", { request, path, sample });
+export const cancelSilencePreview = (request: number) => call<void>("cancel_silence_preview", { request });
+
 export interface MuxPreview {
   pairs: [string, string][];
   unusedVideos: string[];

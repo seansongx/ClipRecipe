@@ -6,6 +6,7 @@ import ChoiceGroup from "@/components/ChoiceGroup";
 import NumberInput from "@/components/NumberInput";
 import ParamField from "@/components/ParamField";
 import { defineTool, VIDEO_INPUTS, type ToolFormProps } from "./types";
+import SilenceAudition from "@/views/tools/SilenceAudition";
 
 export type SilenceMode = "remove" | "speed";
 
@@ -94,6 +95,7 @@ function RemoveSilenceForm({ value, onChange }: ToolFormProps<RemoveSilenceParam
           />
         </Unit>
       </ParamField>
+      <SilenceAudition params={value} />
     </>
   );
 }

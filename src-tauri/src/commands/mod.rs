@@ -43,6 +43,7 @@ pub struct AppState {
     pub run: Mutex<Option<RunHandle>>,
     /// 正在生成的预览；开始新的预览时取消旧的
     pub preview: Mutex<Option<CancelToken>>,
+    pub silence_preview: Mutex<Option<(u32, CancelToken)>>,
     /// 预览与取帧的临时目录
     pub preview_dir: PreviewDir,
     /// 当前（或最近一次）独立工具运行（`tool-event` 事件）
@@ -99,10 +100,17 @@ pub fn stop_all_work(app: &AppHandle) {
         }
     }
 
+    let had_silence_preview = state
+        .silence_preview
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+        .map(|(_, token)| token.cancel())
+        .is_some();
     let started = Instant::now();
     loop {
         let elapsed = started.elapsed();
-        let preview_done = !had_preview || elapsed >= PREVIEW_GRACE;
+        let preview_done = !(had_preview || had_silence_preview) || elapsed >= PREVIEW_GRACE;
         if (preview_done && work_finished(&state)) || elapsed >= STOP_WAIT {
             break;
         }

@@ -35,6 +35,7 @@ import { execFileSync, execSync, spawn } from "node:child_process";
 import { Cdp, Page, sleep, waitForPage } from "./e2e-cdp.mjs";
 import { checkQueueControls } from "./e2e-queue-controls.mjs";
 import { checkToolboxFilters } from "./e2e-toolbox-filters.mjs";
+import { checkSilenceAudition } from "./e2e-silence-audition.mjs";
 import { checkOfflineQueue } from "./e2e-offline-queue.mjs";
 import { checkRecipeImport, checkBatchCounts, checkMuxInputs, checkBatchResults, checkBgmAudition } from "./e2e-batch-inputs.mjs";
 import { startFakeFfmpegServer } from "./e2e-ffmpeg-server.mjs";
@@ -2091,6 +2092,7 @@ async function debugPanelScenarios(s, media) {
 
   await scenario(s, "确认永久删除、取消选中的等待项与筛选内全选", () => checkQueueControls(s.page));
   await scenario(s, "工具箱筛选、零结果与返回运行中的工具", () => checkToolboxFilters(s.page, ui, inputsDir, media));
+  await scenario(s, "静音切点分析、试听与取消", () => checkSilenceAudition(s.page, ui, inputsDir, ffmpegPaths().ffmpeg), { ipc: ["analyze_silence"] });
 
   await scenario(s, "调试面板：队列模拟不写进 queue.json、对模拟行的操作不发给后端，重启后没有文件缺失警告", async () => {
     let page = s.page;

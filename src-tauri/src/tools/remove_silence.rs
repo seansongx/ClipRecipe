@@ -10,10 +10,17 @@
 //!   不用 `aselect` 是因为它只能按整个音频帧取舍，剪切多了会累积偏移。
 
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
+use crate::ffmpeg::{self, CancelToken, FfmpegPaths};
 use crate::pipeline::fmt_num;
-use crate::tools::analysis::{complement, normalize_intervals, Interval, SilenceDetect};
-use crate::tools::common::cutlist::{keep_pieces, render, snap_pieces, Piece, SourceFormat, Timeline};
+use crate::preview::PreviewDir;
+use crate::tools::analysis::{
+    complement, normalize_intervals, run_analysis, Interval, SilenceDetect,
+};
+use crate::tools::common::cutlist::{
+    keep_pieces, render, snap_pieces, Piece, SourceFormat, Timeline,
+};
 use crate::tools::{Tool, ToolContext, ToolError};
 
 pub const ID: &str = "tool.remove-silence";
@@ -139,6 +146,135 @@ pub fn silence_pieces(
     } else {
         Ok(pieces)
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SilenceReport {
+    pub duration: f64,
+    pub output_duration: f64,
+    pub intervals: Vec<Interval>,
+}
+
+pub fn analyze_silence(
+    paths: &FfmpegPaths,
+    path: &Path,
+    params: &RemoveSilenceParams,
+    cancel: &CancelToken,
+) -> Result<SilenceReport, String> {
+    params.validate()?;
+    let info = ffmpeg::probe(&paths.ffprobe, path)?;
+    if info.audio.is_empty() {
+        return Err("视频没有音轨，无法检测静音".into());
+    }
+    let format = SourceFormat::from_info(&info)?;
+    let detected = run_analysis(&paths.ffmpeg, path, &info, &params.detect(), cancel, |_| {})
+        .map_err(|e| e.to_string())?;
+    let padded = pad_silences(&detected, params.padding_seconds, format.duration);
+    // 直接读取导出时间线中的原速片段。其补集就是实际被移除或加速的区间（含帧对齐）。
+    let pieces = silence_pieces(&padded, params.mode, params.speed, &format)?;
+    let unchanged = pieces
+        .iter()
+        .filter_map(|p| match p {
+            Piece::Main {
+                start, end, speed, ..
+            } if *speed == 1.0 => Some(Interval::new(*start, *end)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    Ok(SilenceReport {
+        duration: format.duration,
+        output_duration: Timeline::cut(pieces).duration(),
+        intervals: complement(&unchanged, format.duration, 0.0),
+    })
+}
+
+/// 试听窗口的外侧边界已避开相邻切点。原片与处理后使用相同的输入时间范围。
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SilenceSample {
+    pub from: f64,
+    pub start: f64,
+    pub end: f64,
+    pub to: f64,
+    /// 原片为 1，移除为 0，加速使用工具倍率。
+    pub speed: f64,
+}
+
+pub fn render_silence_sample(
+    paths: &FfmpegPaths,
+    path: &Path,
+    sample: &SilenceSample,
+    dir: &PreviewDir,
+    cancel: &CancelToken,
+) -> Result<String, String> {
+    use crate::tools::common::cutlist::ts;
+    let SilenceSample {
+        from,
+        start,
+        end,
+        to,
+        speed,
+    } = *sample;
+    if ![from, start, end, to, speed].iter().all(|v| v.is_finite())
+        || !(0.0 <= from && from <= start && start < end && end <= to)
+        || !(speed == 0.0 || (1.0..=100.0).contains(&speed))
+    {
+        return Err("试听范围或倍率无效".into());
+    }
+    let mut args = crate::tools::context::head_args("error");
+    let mut graph = Vec::new();
+    let ranges = [(from, start, 1.0), (start, end, speed), (end, to, 1.0)];
+    let original = [(from, to, 1.0)];
+    let segments = if speed == 1.0 {
+        &original[..]
+    } else {
+        &ranges[..]
+    };
+    for &(a, b, rate) in segments {
+        if b <= a || rate == 0.0 {
+            continue;
+        }
+        // 对每段独立定位，试听靠近片尾的接缝也无需从头解码。
+        args.extend([
+            "-ss".into(),
+            ts(a),
+            "-t".into(),
+            ts(b - a),
+            "-i".into(),
+            ffmpeg::path_arg(path)?,
+        ]);
+        let n = graph.len();
+        let tempo = if rate > 1.0 {
+            format!(",atempo={}", fmt_num(rate))
+        } else {
+            String::new()
+        };
+        graph.push(format!("[{n}:a:0]asetpts=PTS-STARTPTS{tempo}[a{n}]"));
+    }
+    if graph.is_empty() {
+        return Err("移除后没有剩余内容可试听".into());
+    }
+    let count = graph.len();
+    let labels: String = (0..count).map(|i| format!("[a{i}]")).collect();
+    graph.push(format!("{labels}concat=n={count}:v=0:a=1[out]"));
+    let output = dir.new_file("silence", "m4a")?;
+    args.extend([
+        "-filter_complex".into(),
+        graph.join(";"),
+        "-map".into(),
+        "[out]".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-b:a".into(),
+        "96k".into(),
+        ffmpeg::path_arg(&output)?,
+    ]);
+    if let Err(e) = ffmpeg::run(&paths.ffmpeg, &args, cancel, |_| {}) {
+        let _ = dir.release(&output);
+        return Err(e.to_string());
+    }
+    Ok(output.to_string_lossy().into_owned())
 }
 
 impl Tool for RemoveSilenceParams {

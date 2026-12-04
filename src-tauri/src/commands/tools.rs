@@ -18,7 +18,55 @@ use crate::model::Settings;
 use crate::pipeline::modules::BitrateParams;
 use crate::preview::PreviewResult;
 use crate::tools::preview::{render_tool_preview as render_tool_preview_impl, ToolPreviewSpec};
+use crate::tools::remove_silence::{self, RemoveSilenceParams, SilenceReport, SilenceSample};
 use crate::tools::{self, runner, PlannedItem, ToolRunConfig};
+
+fn silence_token(state: &AppState, request: u32) -> Result<CancelToken, String> {
+    let token = CancelToken::new();
+    let mut slot = state.silence_preview.lock().map_err(|e| e.to_string())?;
+    if let Some((_, old)) = slot.replace((request, token.clone())) {
+        old.cancel();
+    }
+    Ok(token)
+}
+
+#[tauri::command]
+pub fn cancel_silence_preview(state: State<'_, AppState>, request: u32) -> Result<(), String> {
+    let mut slot = state.silence_preview.lock().map_err(|e| e.to_string())?;
+    if slot.as_ref().is_some_and(|(id, _)| *id == request) {
+        if let Some((_, token)) = slot.take() {
+            token.cancel();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn analyze_silence(
+    state: State<'_, AppState>,
+    request: u32,
+    path: PathBuf,
+    params: RemoveSilenceParams,
+) -> Result<SilenceReport, String> {
+    let token = silence_token(&state, request)?;
+    blocking(move || remove_silence::analyze_silence(&ffmpeg::locate(), &path, &params, &token))
+        .await?
+}
+
+#[tauri::command]
+pub async fn render_silence_sample(
+    state: State<'_, AppState>,
+    request: u32,
+    path: PathBuf,
+    sample: SilenceSample,
+) -> Result<String, String> {
+    let token = silence_token(&state, request)?;
+    let dir = state.preview_dir.clone();
+    blocking(move || {
+        remove_silence::render_silence_sample(&ffmpeg::locate(), &path, &sample, &dir, &token)
+    })
+    .await?
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

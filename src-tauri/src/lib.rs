@@ -120,6 +120,7 @@ pub fn run() {
             commands::recipe::save_recipe_file,
             commands::recipe::load_recipe_file,
             commands::jobs::start_jobs,
+            commands::jobs::preview_batch_outputs,
             commands::jobs::stop_jobs,
             commands::jobs::cancel_task,
             commands::jobs::prioritize_task,

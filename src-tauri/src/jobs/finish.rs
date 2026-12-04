@@ -61,12 +61,47 @@ fn renamed(dir: &Path, name: &Path, taken: impl Fn(&Path) -> bool) -> Option<Pat
         .find(|p| !taken(p))
 }
 
+/// 按源文件保护、重名策略及本批已占用路径决定移回目标。
+pub(super) fn move_target(
+    source: &Path,
+    current: &Path,
+    settings: &Settings,
+    replace_source: bool,
+    reserved: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let dir = source.parent()?;
+    let name = current.file_name()?;
+    let desired = dir.join(name);
+    if same_path(&desired, current) || (same_path(&desired, source) && replace_source) {
+        return Some(desired);
+    }
+    if same_path(&desired, source)
+        || reserved(&desired)
+        || (desired.exists() && settings.on_exists == OnExists::Rename)
+    {
+        return renamed(dir, Path::new(name), |p| {
+            p.exists() || same_path(p, source) || reserved(p)
+        });
+    }
+    Some(desired)
+}
+
 /// 对一个成功的任务执行收尾。`outputs` 为调度器给出的全部最终输出。
 pub fn finish_task(
     source: &Path,
     outputs: &[String],
     settings: &Settings,
     dispose: Disposer,
+) -> FinishReport {
+    finish_planned(source, outputs, settings, dispose, None)
+}
+
+pub(super) fn finish_planned(
+    source: &Path,
+    outputs: &[String],
+    settings: &Settings,
+    dispose: Disposer,
+    planned: Option<&[super::preflight::RoundOutput]>,
 ) -> FinishReport {
     let mut report = FinishReport {
         outputs: outputs.to_vec(),
@@ -90,29 +125,17 @@ pub fn finish_task(
     // 想要占用源文件名字的输出：等源文件删除后再移过去
     let mut replace_source: Option<usize> = None;
     if settings.move_back {
-        let Some(dir) = source.parent() else {
-            report.log(LogLevel::Error, "无法确定源文件所在目录，未移回");
-            return report;
-        };
         for i in 0..report.outputs.len() {
             let current = PathBuf::from(&report.outputs[i]);
-            let Some(name) = current.file_name() else {
-                continue;
-            };
-            let desired = dir.join(name);
-            if same_path(&desired, &current) {
-                continue;
-            }
-            let target = if same_path(&desired, source) {
-                if settings.delete_source && replace_source.is_none() {
-                    replace_source = Some(i);
-                    continue;
-                }
-                renamed(dir, Path::new(name), |p| p.exists() || same_path(p, source))
-            } else if desired.exists() && settings.on_exists == OnExists::Rename {
-                renamed(dir, Path::new(name), |p| p.exists() || same_path(p, source))
-            } else {
-                Some(desired)
+            let target = match planned {
+                Some(rounds) => rounds.get(i).map(|p| p.destination.clone()),
+                None => move_target(
+                    source,
+                    &current,
+                    settings,
+                    settings.delete_source && replace_source.is_none(),
+                    |_| false,
+                ),
             };
             let Some(target) = target else {
                 report.log(
@@ -122,6 +145,25 @@ pub fn finish_task(
                 move_failed = true;
                 continue;
             };
+            if same_path(&target, &current) {
+                continue;
+            }
+            if same_path(&target, source) {
+                replace_source = Some(i);
+                continue;
+            }
+            if planned.is_some_and(|rounds| !rounds[i].move_overwrite) && target.exists() {
+                report.log(
+                    LogLevel::Error,
+                    format!(
+                        "移回位置已被占用，输出保留在 {}：{}",
+                        current.display(),
+                        target.display()
+                    ),
+                );
+                move_failed = true;
+                continue;
+            }
             match fsutil::move_file(&current, &target) {
                 Ok(()) => {
                     report.log(

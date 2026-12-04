@@ -424,7 +424,7 @@ export const saveSettings = (settings: Settings) => call<void>("save_settings", 
 export const getDefaultRecipe = () => call<Recipe>("default_recipe");
 export const getDataDir = () => call<string>("data_dir");
 
-export const startJobs = (request: {
+interface StartBatchRequest {
   tasks: TaskSpec[];
   recipe: Recipe;
   settings: Settings;
@@ -432,7 +432,16 @@ export const startJobs = (request: {
   seed?: number;
   /** 本批开始处理的本地时间（输出文件名格式的 {date} / {time}） */
   startedAt: BatchTime;
-}) => call<{ seed: number }>("start_jobs", { request });
+}
+export interface RoundOutput {
+  write: { path: string; renamed: boolean; overwrite: boolean };
+  destination: string;
+  moveOverwrite: boolean;
+  moveRenamed: boolean;
+}
+export type BatchOutputs = Record<string, { Ok: RoundOutput[] } | { Err: string }>;
+export const previewBatchOutputs = (request: StartBatchRequest) => call<BatchOutputs>("preview_batch_outputs", { request });
+export const startJobs = (request: StartBatchRequest) => call<{ seed: number }>("start_jobs", { request });
 export const stopJobs = () => call<void>("stop_jobs");
 export const cancelTask = (id: string) => call<boolean>("cancel_task", { id });
 export const jobsRunning = () => call<boolean>("jobs_running");

@@ -229,6 +229,67 @@ fn cancelling_waiting_task_preserves_source_with_deletion_enabled() {
 }
 
 #[test]
+fn preview_matches_parallel_fission_and_move_back_with_conflicts() {
+    let paths = ffmpeg_paths();
+    let dir = TempDir::new("preflight");
+    let first = dir.join("src1/a.mp4");
+    let second = dir.join("src2/a.mp4");
+    make_clip(&paths, &first, &Clip::default());
+    std::fs::create_dir_all(second.parent().unwrap()).unwrap();
+    std::fs::copy(&first, &second).unwrap();
+    let tasks = vec![task("first", &first), task("second", &second)];
+    let mut recipe = Recipe::disabled();
+    recipe.fission = 2;
+    for policy in [OnExists::Rename, OnExists::Overwrite] {
+        let settings = Settings {
+            parallel: 2,
+            move_back: true,
+            on_exists: policy,
+            fission_folder: false,
+            ..Settings::default()
+        };
+        let out = dir.join("out");
+        std::fs::create_dir_all(out.join("a")).unwrap();
+        let existing = out.join("a/a_1.mp4");
+        std::fs::write(&existing, b"existing").unwrap();
+        let started = jobs::output::BatchTime::now_utc();
+        let preview =
+            jobs::preflight::batch_outputs(tasks.iter(), &settings, Some(&out), 2, started);
+        let a = preview["first"].as_ref().unwrap();
+        assert_eq!(a[0].write.overwrite, policy == OnExists::Overwrite);
+        assert_eq!(a[0].write.renamed, policy == OnExists::Rename);
+        let c = collector();
+        let run = jobs::start_with(
+            config(&paths, recipe.clone(), settings, &out),
+            tasks.clone(),
+            jobs::RunExtras {
+                started_at: Some(started),
+                ..Default::default()
+            },
+            Arc::clone(&c.sink),
+        )
+        .wait();
+        assert_eq!(run.done, 2, "{:#?}", c.snapshot());
+        for t in &tasks {
+            let expected: Vec<_> = preview[&t.id]
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|r| r.destination.to_string_lossy().into_owned())
+                .collect();
+            let Some(JobEvent::TaskState { outputs, .. }) = c.final_state(&t.id) else {
+                panic!("没有最终状态")
+            };
+            assert_eq!(outputs, expected);
+            assert!(outputs.iter().all(|p| Path::new(p).is_file()));
+        }
+        if policy == OnExists::Rename {
+            assert_eq!(std::fs::read(&existing).unwrap(), b"existing");
+        }
+    }
+}
+
+#[test]
 fn naming_collisions_rename_or_overwrite() {
     let paths = ffmpeg_paths();
     let dir = TempDir::new("naming");

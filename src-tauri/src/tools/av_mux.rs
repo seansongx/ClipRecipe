@@ -102,17 +102,80 @@ fn duration_hint(video: f64, audio: f64, fit_enabled: bool) -> String {
     }
 }
 
-pub fn first_pair_hint(
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairList {
+    pub pairs: Vec<(PathBuf, PathBuf)>,
+    pub unused_videos: Vec<PathBuf>,
+    pub unused_audios: Vec<PathBuf>,
+}
+
+fn pairing_list(req: &PlanRequest, pairing: Pairing) -> Result<PairList, String> {
+    let files = |key, extensions: &[&str]| {
+        let dir = req.folder(key)?;
+        crate::fsutil::list_files(dir, req.settings.recursive, extensions)
+            .map_err(|e| format!("无法读取文件夹 {}：{e}", dir.display()))
+    };
+    let videos = files(VIDEO, VIDEO_EXTENSIONS)?;
+    let audios = files(AUDIO, AUDIO_EXTENSIONS)?;
+    let pairs = pair_files(&videos, &audios, pairing, &mut req.rng(ID));
+    let used_videos: std::collections::HashSet<_> = pairs.iter().map(|(v, _)| v).collect();
+    let used_audios: std::collections::HashSet<_> = pairs.iter().map(|(_, a)| a).collect();
+    let unused_videos = videos
+        .into_iter()
+        .filter(|v| !used_videos.contains(v))
+        .collect();
+    let unused_audios = audios
+        .into_iter()
+        .filter(|a| !used_audios.contains(a))
+        .collect();
+    Ok(PairList {
+        pairs,
+        unused_videos,
+        unused_audios,
+    })
+}
+
+#[derive(Serialize)]
+pub struct MuxPreview {
+    #[serde(flatten)]
+    pub list: PairList,
+    pub hint: String,
+}
+
+pub fn preview_pairs(
     ffprobe: &Path,
     params: &AvMuxParams,
     folders: &BTreeMap<String, PathBuf>,
     settings: &Settings,
     seed: u64,
+) -> Result<MuxPreview, String> {
+    let list = pairing_list(
+        &PlanRequest {
+            tool_id: ID,
+            videos: &[],
+            folders,
+            settings,
+            seed,
+        },
+        params.pairing,
+    )?;
+    let hint = match list.pairs.first() {
+        Some((video, audio)) => first_pair_hint(ffprobe, video, audio, settings.speed_fit)
+            .unwrap_or_else(|e| format!("无法估算首组时长：{e}")),
+        None => "没有配对成功的音频与视频".into(),
+    };
+    Ok(MuxPreview { list, hint })
+}
+
+fn first_pair_hint(
+    ffprobe: &Path,
+    video_path: &Path,
+    audio_path: &Path,
+    speed_fit: bool,
 ) -> Result<String, String> {
-    let items = super::runner::plan_seeded(params, &[], folders, settings, seed)?;
-    let first = items.first().ok_or("没有可用的音视频配对")?;
-    let video = crate::ffmpeg::probe(ffprobe, &first.inputs[0].path)?;
-    let audio = crate::ffmpeg::probe(ffprobe, &first.inputs[1].path)?;
+    let video = crate::ffmpeg::probe(ffprobe, video_path)?;
+    let audio = crate::ffmpeg::probe(ffprobe, audio_path)?;
     if video.video.is_none()
         || audio.audio.is_empty()
         || video.duration <= 0.0
@@ -121,9 +184,10 @@ pub fn first_pair_hint(
         return Err("首组文件缺少可用的音视频流或时长".into());
     }
     Ok(format!(
-        "首组「{}」：{}",
-        first.label,
-        duration_hint(video.duration, audio.duration, settings.speed_fit)
+        "首组「{} + {}」：{}",
+        name_of(video_path),
+        name_of(audio_path),
+        duration_hint(video.duration, audio.duration, speed_fit)
     ))
 }
 
@@ -296,9 +360,7 @@ impl Tool for AvMuxParams {
         self.validate()?;
         let audio_root = req.folder(AUDIO)?.to_path_buf();
         let video_root = req.folder(VIDEO)?.to_path_buf();
-        let audios = req.folder_files(AUDIO, AUDIO_EXTENSIONS)?;
-        let videos = req.folder_files(VIDEO, VIDEO_EXTENSIONS)?;
-        let pairs = pair_files(&videos, &audios, self.pairing, &mut req.rng(ID));
+        let pairs = pairing_list(req, self.pairing)?.pairs;
         if pairs.is_empty() {
             return Err("没有配对成功的音频与视频（按文件名配对时需要文件名相同）".into());
         }

@@ -57,12 +57,22 @@ export async function checkBatchCounts(page, ui, dir, media) {
   await skip(true);
   await fission(2);
   await ui.setOutputDir(page, path.join(dir, "batch-out"));
+  assert.equal(await page.evaluate(() => document.querySelector("aside footer details").open), false);
+  await page.click({ selector: "aside footer summary", text: "任务与输出明细" });
+  const planned = await page.waitFor("显示两条写入路径与两项跳过原因", () => {
+    const details = document.querySelector("aside footer details");
+    if (!details?.innerText.includes("（已完成）") || !details.innerText.includes("（无法读取：")) return null;
+    const paths = [...details.querySelectorAll("p")].filter((p) => p.textContent.startsWith("写入："))
+      .map((p) => p.textContent.slice("写入：".length).trim());
+    return paths.length === 2 ? paths : null;
+  });
   await ui.startBatch(page);
   await ui.waitBatchFinished(page);
   await check("处理 0 个，预计输出 0 个");
   assert.equal(await page.evaluate(() => [...document.querySelectorAll("aside footer button")].find((b) => b.textContent.includes("开始处理")).disabled), true);
   const files = fs.readdirSync(path.join(dir, "batch-out"), { recursive: true, withFileTypes: true }).filter((e) => e.isFile());
   assert.equal(files.length, 2);
+  assert.ok(planned.every((p) => fs.statSync(p).size > 0));
   await ui.clearQueue(page);
   await fission(1);
 }
@@ -91,6 +101,12 @@ export async function checkMuxInputs(page, ui, dir, ffmpeg) {
   await run();
   await alert("无法开始");
   await folder("视频文件夹", video);
+  await page.waitFor("显示音视频配对数", () => document.querySelector("[data-tool-workspace] details summary")?.textContent.includes("1 对"));
+  await page.click({ selector: "[data-tool-workspace] details summary", textIncludes: "配对清单" });
+  await page.waitFor("显示实际配对文件", () => {
+    const row = document.querySelector("[data-tool-workspace] details li");
+    return row?.textContent.includes("clip.mp4") && row.textContent.includes("clip.wav");
+  });
   await page.waitFor("复制视频的首组预计时长", () => [...document.querySelectorAll("[data-tool-workspace] [role=status]")].some((e) => e.textContent.includes("预计输出 10 秒")));
   await page.evaluate(async () => (await import("/src/state/settings.ts")).useSettings.getState().update({ speedFit: true }));
   await page.waitFor("首组改为重新编码至二十秒", () => [...document.querySelectorAll("[data-tool-workspace] [role=status]")].some((e) => e.textContent.includes("预计输出 20 秒") && e.textContent.includes("重新编码")));

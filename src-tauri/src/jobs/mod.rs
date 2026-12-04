@@ -8,6 +8,7 @@ pub mod finish;
 pub mod import;
 pub mod output;
 pub mod persist;
+pub mod preflight;
 pub mod runner;
 pub mod sidecar;
 

@@ -58,6 +58,22 @@ pub struct StartResponse {
     seed: u64,
 }
 
+#[tauri::command]
+pub async fn preview_batch_outputs(
+    request: StartRequest,
+) -> Result<jobs::preflight::BatchOutputs, String> {
+    blocking(move || {
+        jobs::preflight::batch_outputs(
+            request.tasks.iter().map(|task| &task.spec),
+            &request.settings,
+            output_dir(&request.output_dir).as_deref(),
+            request.recipe.fission_count(),
+            request.started_at.unwrap_or_else(BatchTime::now_utc),
+        )
+    })
+    .await
+}
+
 /// 开始处理。已有运行未结束时返回错误。
 #[tauri::command]
 pub async fn start_jobs(

@@ -14,6 +14,7 @@ import {
   prioritizeTask,
   startJobs,
   stopJobs,
+  type BatchTime,
   type ImportProgress,
   type ImportResult,
   type JobEvent,
@@ -58,19 +59,26 @@ export type AttachmentKind = "subtitle" | "cover";
 /** 和实际提交共用队列序号、探测信息及跳过规则。 */
 export function planBatch(items: QueueItem[], skipDone: boolean) {
   const tasks: TaskSpec[] = [];
+  const skipped: { id: string; path: string; reason: string }[] = [];
   let unreadable = 0;
   let completed = 0;
   let simulated = 0;
   items.forEach((item, index) => {
-    if (isSimulated(item.id)) simulated++;
-    else if (item.probeError && !item.info) unreadable++;
-    else if (skipDone && item.state === "done") completed++;
-    else tasks.push({
+    if (isSimulated(item.id)) {
+      simulated++;
+      skipped.push({ id: item.id, path: item.path, reason: "模拟任务" });
+    } else if (item.probeError && !item.info) {
+      unreadable++;
+      skipped.push({ id: item.id, path: item.path, reason: `无法读取：${item.probeError}` });
+    } else if (skipDone && item.state === "done") {
+      completed++;
+      skipped.push({ id: item.id, path: item.path, reason: "已完成" });
+    } else tasks.push({
       id: item.id, path: item.path, sourceRoot: item.sourceRoot, info: item.info,
       number: index + 1, subtitle: item.subtitle, cover: item.cover,
     });
   });
-  return { tasks, unreadable, completed, simulated };
+  return { tasks, skipped, unreadable, completed, simulated };
 }
 
 export type SortKey = "name" | "duration" | "size";
@@ -82,6 +90,7 @@ export interface RunStats {
 }
 
 interface QueueState {
+  previewTime: BatchTime | null;
   items: QueueItem[];
   selected: Set<string>;
   /** 正在导入时的进度；total 为 0 表示正在展开文件夹 */
@@ -138,6 +147,7 @@ function patchItem(items: QueueItem[], id: string, patch: Partial<QueueItem>): Q
 }
 
 export const useQueue = create<QueueState>((set, get) => ({
+  previewTime: null,
   items: [],
   selected: new Set(),
   importing: null,
@@ -354,8 +364,10 @@ export const useQueue = create<QueueState>((set, get) => ({
       return;
     }
     const ids = new Set(tasks.map((t) => t.id));
+    const startedAt = get().previewTime ?? batchTime();
     set({
       running: true,
+      previewTime: null,
       stopRequested: false,
       lastRun: null,
       runOutputs: [],
@@ -382,7 +394,7 @@ export const useQueue = create<QueueState>((set, get) => ({
         recipe,
         settings,
         outputDir: settings.outputDir,
-        startedAt: batchTime(),
+        startedAt,
       });
       const { seed } = await startingJobs;
       log.add("debug", `随机种子：${seed}`);

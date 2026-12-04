@@ -157,6 +157,7 @@ pub fn plan_tool_output(
             return Ok(OutputPlan {
                 path: first,
                 overwrite: false,
+                renamed: false,
                 same_dir_as_source,
             });
         }
@@ -164,6 +165,7 @@ pub fn plan_tool_output(
             return Ok(OutputPlan {
                 path: first,
                 overwrite: true,
+                renamed: false,
                 same_dir_as_source,
             });
         }
@@ -174,6 +176,7 @@ pub fn plan_tool_output(
             return Ok(OutputPlan {
                 path: candidate,
                 overwrite: false,
+                renamed: true,
                 same_dir_as_source,
             });
         }

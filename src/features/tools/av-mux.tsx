@@ -3,7 +3,7 @@
 import ChoiceGroup from "@/components/ChoiceGroup";
 import { useEffect, useState } from "react";
 import { isTauri } from "@/lib/backend";
-import { avMuxHint } from "@/lib/tools";
+import { avMuxHint, type MuxPreview } from "@/lib/tools";
 import { useSettings } from "@/state/settings";
 import { useTools } from "@/state/tools";
 import NumberInput from "@/components/NumberInput";
@@ -41,13 +41,15 @@ function AvMuxForm({ value, onChange }: ToolFormProps<AvMuxParams>) {
   const video = folders?.video?.trim() ?? "";
   const pairing = value.pairing;
   const [sample, setSample] = useState("");
+  const [preview, setPreview] = useState<MuxPreview | null>(null);
   useEffect(() => {
     setSample("");
+    setPreview(null);
     if (!isTauri || !video || !audio) return;
     let active = true;
     const timer = setTimeout(() => {
       avMuxHint({ video, audio, pairing, recursive, speedFit, seed }).then(
-        (hint) => { if (active) setSample(hint); },
+        (result) => { if (active) { setSample(result.hint); setPreview(result); } },
         (e) => { if (active) setSample(`无法估算首组时长：${String(e)}`); },
       );
     }, 300);
@@ -67,6 +69,7 @@ function AvMuxForm({ value, onChange }: ToolFormProps<AvMuxParams>) {
           ]}
         />
       </ParamField>
+      {preview && <PairDetails preview={preview} />}
       <ParamField label="保留原声" hint="开启：与新音频混合；关闭：用新音频替换原声。">
         <Switch
           aria-label="保留原声"
@@ -109,6 +112,24 @@ function AvMuxForm({ value, onChange }: ToolFormProps<AvMuxParams>) {
         <Switch aria-label="循环音频" checked={value.loopAudio} onCheckedChange={(loopAudio) => onChange({ loopAudio })} />
       </ParamField>
     </>
+  );
+}
+
+function PairDetails({ preview }: { preview: MuxPreview }) {
+  const uses = new Map<string, number>();
+  for (const [, audio] of preview.pairs) uses.set(audio, (uses.get(audio) ?? 0) + 1);
+  return (
+    <details className="my-2 text-xs">
+      <summary className="cursor-pointer">配对清单（{preview.pairs.length} 对）</summary>
+      <div className="mt-2 max-h-56 space-y-2 overflow-auto break-all select-text">
+        <ol className="list-decimal space-y-1 pl-5">
+          {preview.pairs.map(([video, audio]) => <li key={video}>{video}<br />配音：{audio}
+            {(uses.get(audio) ?? 0) > 1 && `（共用 ${uses.get(audio)} 次）`}</li>)}
+        </ol>
+        {preview.unusedVideos.map((p) => <p key={p}>未配对视频：{p}</p>)}
+        {preview.unusedAudios.map((p) => <p key={p}>未使用音频：{p}</p>)}
+      </div>
+    </details>
   );
 }
 

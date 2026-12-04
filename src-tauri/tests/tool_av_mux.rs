@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use cliprecipe_lib::ffmpeg::{self, FfmpegPaths};
 use cliprecipe_lib::jobs::RunSummary;
-use cliprecipe_lib::tools::av_mux::{first_pair_hint, AvMuxParams};
+use cliprecipe_lib::tools::av_mux::{preview_pairs, AvMuxParams};
 use common::*;
 use serde_json::{json, Value};
 use tool_support::*;
@@ -55,14 +55,15 @@ fn first_pair_estimate_matches_twenty_second_output() {
     let folders = BTreeMap::from([("audio".into(), audios), ("video".into(), videos)]);
     let mut config = tool_config(&paths, &dir.join("out"), &dir.join("tmp"));
     config.settings.speed_fit = true;
-    let hint = first_pair_hint(
+    let hint = preview_pairs(
         &paths.ffprobe,
         &AvMuxParams::default(),
         &folders,
         &config.settings,
         config.seed,
     )
-    .unwrap();
+    .unwrap()
+    .hint;
     assert!(
         hint.contains("sample.mp4 + sample.wav")
             && hint.contains("预计输出 20 秒")
@@ -181,6 +182,65 @@ fn keeping_the_original_mixes_both_sounds() {
         0.06,
         "时长跟随视频",
     );
+}
+
+#[test]
+fn preview_lists_exact_work_items_and_unused_files_in_each_pairing_mode() {
+    use cliprecipe_lib::tools::{av_mux::Pairing, runner};
+    let paths = ffmpeg_paths();
+    let dir = TempDir::new("av-mux-preview-pairs");
+    let videos = dir.join("videos");
+    let audios = dir.join("audios");
+    video(&paths, &videos.join("a.mp4"), 1.0);
+    for name in ["b.mp4", "c.mp4"] {
+        std::fs::copy(videos.join("a.mp4"), videos.join(name)).unwrap();
+    }
+    tone(&paths, &audios.join("a.wav"), 1000, 1.0);
+    let folders = BTreeMap::from([
+        ("audio".into(), audios.clone()),
+        ("video".into(), videos.clone()),
+    ]);
+    let cfg = tool_config(&paths, &dir.join("out"), &dir.join("tmp"));
+    for pairing in [Pairing::Name, Pairing::Order, Pairing::Random] {
+        let params = AvMuxParams {
+            pairing,
+            ..Default::default()
+        };
+        let preview = preview_pairs(&paths.ffprobe, &params, &folders, &cfg.settings, cfg.seed)
+            .unwrap()
+            .list;
+        let submitted =
+            runner::plan_seeded(&params, &[], &folders, &cfg.settings, cfg.seed).unwrap();
+        let pairs: Vec<_> = submitted
+            .iter()
+            .map(|i| (i.inputs[0].path.clone(), i.inputs[1].path.clone()))
+            .collect();
+        assert_eq!(preview.pairs, pairs);
+        assert!(preview.unused_audios.is_empty());
+        if pairing == Pairing::Random {
+            assert_eq!(pairs.len(), 3);
+            assert!(pairs.iter().all(|(_, a)| a == &audios.join("a.wav")));
+            assert!(preview.unused_videos.is_empty());
+        } else {
+            assert_eq!(
+                preview.unused_videos,
+                [videos.join("b.mp4"), videos.join("c.mp4")]
+            );
+        }
+    }
+    std::fs::rename(audios.join("a.wav"), audios.join("other.wav")).unwrap();
+    let unmatched = preview_pairs(
+        &paths.ffprobe,
+        &AvMuxParams::default(),
+        &folders,
+        &cfg.settings,
+        cfg.seed,
+    )
+    .unwrap()
+    .list;
+    assert!(unmatched.pairs.is_empty());
+    assert_eq!(unmatched.unused_videos.len(), 3);
+    assert_eq!(unmatched.unused_audios, [audios.join("other.wav")]);
 }
 
 #[test]

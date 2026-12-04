@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
+import BatchDetails from "./BatchDetails";
 import {
   Ellipsis,
   Eye,
@@ -249,7 +250,7 @@ function RecipeFooter({ outputBox, outputDropTarget }: OutputDropProps) {
   const items = useQueue((s) => s.items);
   const running = useQueue((s) => s.running);
   const skipDone = useSettings((s) => s.settings.skipDone);
-  const plan = planBatch(running ? [] : items, skipDone);
+  const plan = useMemo(() => planBatch(running ? [] : items, skipDone), [items, skipDone, running]);
   const importing = useQueue((s) => s.importing);
   const { start, stop } = useQueue.getState();
   const keys = useShortcutLabels();
@@ -276,6 +277,7 @@ function RecipeFooter({ outputBox, outputDropTarget }: OutputDropProps) {
           {plan.simulated > 0 && ` · 模拟任务 ${plan.simulated} 个`}
         </p>
       )}
+      {!running && items.length > 0 && <BatchDetails plan={plan} />}
       {running ? (
         <Hint label="停止处理" keys={keys.stop}>
           <Button variant="outline" size="xl" onClick={() => void stop()} className="w-full">

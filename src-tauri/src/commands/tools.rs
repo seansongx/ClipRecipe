@@ -135,13 +135,13 @@ pub async fn av_mux_hint(
     recursive: bool,
     speed_fit: bool,
     seed: u64,
-) -> Result<String, String> {
+) -> Result<tools::av_mux::MuxPreview, String> {
     blocking(move || {
         let folders = BTreeMap::from([
             (tools::av_mux::VIDEO.into(), PathBuf::from(video.trim())),
             (tools::av_mux::AUDIO.into(), PathBuf::from(audio.trim())),
         ]);
-        tools::av_mux::first_pair_hint(
+        tools::av_mux::preview_pairs(
             &ffmpeg::locate().ffprobe,
             &tools::av_mux::AvMuxParams {
                 pairing,

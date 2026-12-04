@@ -5,9 +5,9 @@
 //! 每轮结束（成功、失败、取消）时随构建结果一起删除；硬件编码重试时旧构建的临时文件在重建后删除。
 //!
 //! 裂变（`pipe.fission`）：配方的裂变次数为 N 时，每个任务依次生成 N 个输出，
-//! 第 r 次使用 [`fission_seed`]`(任务种子, r)`，输出路径见 [`plan_output`]。
+//! 第 r 次使用 [`fission_seed`]`(任务种子, r)`，输出路径见 [`batch_outputs`]。
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -15,8 +15,9 @@ use std::thread::JoinHandle;
 
 use serde::Serialize;
 
-use super::finish::{default_dispose, finish_task};
-use super::output::{path_key, plan_output, BatchTime, FissionSlot, OutputPlan, OutputRequest};
+use super::finish::{default_dispose, finish_planned};
+use super::output::{BatchTime, FissionSlot, OutputPlan};
+use super::preflight::{batch_outputs, BatchOutputs};
 use super::{EventSink, JobEvent, LogLevel, TaskAttachments, TaskSpec, TaskState};
 use crate::ffmpeg::{self, CancelToken, EncoderCaps, FfmpegPaths, MediaInfo, RunError};
 use crate::model::rng::{fission_seed, mix_seed};
@@ -62,12 +63,9 @@ struct Shared {
     config: RunConfig,
     extras: RunExtras,
     sink: Arc<dyn EventSink>,
-    total: usize,
-    /// 本批开始处理的时间，同一批的所有任务相同
-    started: BatchTime,
+    plans: BatchOutputs,
     pending: Mutex<VecDeque<TaskSpec>>,
     running: Mutex<HashMap<String, CancelToken>>,
-    reserved: Mutex<HashSet<String>>,
     summary: Mutex<RunSummary>,
     stop: CancelToken,
     warned_same_dir: AtomicBool,
@@ -202,15 +200,20 @@ pub fn start_with(
         })
         .collect();
     let started = extras.started_at.unwrap_or_else(BatchTime::now_utc);
+    let plans = batch_outputs(
+        tasks.iter(),
+        &config.settings,
+        config.output_dir.as_deref(),
+        config.recipe.fission_count(),
+        started,
+    );
     let shared = Arc::new(Shared {
         config,
         extras,
         sink,
-        total,
-        started,
+        plans,
         pending: Mutex::new(VecDeque::new()),
         running: Mutex::default(),
-        reserved: Mutex::default(),
         summary: Mutex::default(),
         stop: CancelToken::new(),
         warned_same_dir: AtomicBool::new(false),
@@ -339,7 +342,8 @@ fn finish(shared: &Shared, task: &TaskSpec, outputs: &mut Vec<String>) {
         Some(f) => f.as_ref(),
         None => &fallback,
     };
-    let report = finish_task(Path::new(&task.path), outputs, settings, dispose);
+    let planned = shared.plans[&task.id].as_deref().ok();
+    let report = finish_planned(Path::new(&task.path), outputs, settings, dispose, planned);
     for (level, message) in report.logs {
         shared.log(level, Some(&task.id), message);
     }
@@ -354,18 +358,6 @@ enum TaskError {
 impl From<String> for TaskError {
     fn from(message: String) -> Self {
         TaskError::Failed(message)
-    }
-}
-
-/// 释放输出路径占用的守卫。
-struct Reservation<'a> {
-    shared: &'a Shared,
-    key: String,
-}
-
-impl Drop for Reservation<'_> {
-    fn drop(&mut self) {
-        lock(&self.shared.reserved).remove(&self.key);
     }
 }
 
@@ -458,28 +450,8 @@ impl TaskRun<'_> {
         let task = self.task;
         let config = &shared.config;
 
-        // 规划输出路径并占用
-        let source_root = task.source_root.as_ref().map(PathBuf::from);
-        let (plan, _reservation) = {
-            let mut reserved = lock(&shared.reserved);
-            let plan = plan_output(
-                &OutputRequest {
-                    input: &self.input,
-                    source_root: source_root.as_deref(),
-                    output_dir: config.output_dir.as_deref(),
-                    settings: &config.settings,
-                    number: task.number,
-                    total: shared.total,
-                    fission: slot,
-                    started: shared.started,
-                },
-                Path::exists,
-                |p| reserved.contains(&path_key(p)),
-            )?;
-            let key = path_key(&plan.path);
-            reserved.insert(key.clone());
-            (plan, Reservation { shared, key })
-        };
+        let rounds = shared.plans[&task.id].as_ref().map_err(Clone::clone)?;
+        let plan = &rounds[slot.round - 1].write;
         if plan.same_dir_as_source && !shared.warned_same_dir.swap(true, Ordering::SeqCst) {
             shared.log(
                 LogLevel::Warn,
@@ -491,7 +463,7 @@ impl TaskRun<'_> {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("无法创建输出目录 {}：{e}", dir.display()))?;
         }
-        let temp = temp_path(&plan, task.number);
+        let temp = temp_path(plan, task.number);
 
         let probe = |p: &Path| ffmpeg::probe(&config.paths.ffprobe, p);
         let attachments = shared.extras.attachments.get(&task.id);
@@ -533,6 +505,10 @@ impl TaskRun<'_> {
 
         match result {
             Ok(_) => {
+                if !plan.overwrite && plan.path.exists() {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(format!("输出路径已被占用：{}", plan.path.display()).into());
+                }
                 std::fs::rename(&temp, &plan.path).map_err(|e| {
                     let _ = std::fs::remove_file(&temp);
                     format!("无法写入输出文件 {}：{e}", plan.path.display())

@@ -180,6 +180,7 @@ pub struct OutputRequest<'a> {
 #[serde(rename_all = "camelCase")]
 pub struct OutputPlan {
     pub path: PathBuf,
+    pub renamed: bool,
     /// 将覆盖已存在的文件
     pub overwrite: bool,
     /// 输出目录与源文件目录相同
@@ -294,6 +295,7 @@ pub fn plan_output(
             return Ok(OutputPlan {
                 path: first,
                 overwrite: false,
+                renamed: false,
                 same_dir_as_source,
             });
         }
@@ -301,6 +303,7 @@ pub fn plan_output(
             return Ok(OutputPlan {
                 path: first,
                 overwrite: true,
+                renamed: false,
                 same_dir_as_source,
             });
         }
@@ -311,6 +314,7 @@ pub fn plan_output(
             return Ok(OutputPlan {
                 path: candidate,
                 overwrite: false,
+                renamed: true,
                 same_dir_as_source,
             });
         }

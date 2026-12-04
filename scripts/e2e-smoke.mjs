@@ -34,6 +34,7 @@ import path from "node:path";
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { Cdp, Page, sleep, waitForPage } from "./e2e-cdp.mjs";
 import { checkQueueControls } from "./e2e-queue-controls.mjs";
+import { checkOfflineQueue } from "./e2e-offline-queue.mjs";
 import { checkRecipeImport, checkBatchCounts, checkMuxInputs, checkBatchResults, checkBgmAudition } from "./e2e-batch-inputs.mjs";
 import { startFakeFfmpegServer } from "./e2e-ffmpeg-server.mjs";
 import {
@@ -2082,6 +2083,7 @@ async function debugPanelScenarios(s, media) {
   fs.mkdirSync(inputsDir, { recursive: true });
   await scenario(s, "配方导入拒绝无关 JSON", () => checkRecipeImport(s.page, ui, inputsDir), { ipc: ["load_recipe_file"] });
   await scenario(s, "开始前预估与实际输出一致", () => checkBatchCounts(s.page, ui, inputsDir, media));
+  await scenario(s, "离线队列连续重启、重新检测与目录找回", () => checkOfflineQueue(s, ui, inputsDir, media));
   await scenario(s, "背景音试听与本次取消静音", () => checkBgmAudition(s.page, ui, inputsDir, media, ffmpegPaths().ffmpeg));
   await scenario(s, "批次结果定位成品与重试失败项", () => checkBatchResults(s.page, ui, inputsDir, media), { ipc: ["reveal_output"] });
   await scenario(s, "音视频合成启动反馈与首组时长", () => checkMuxInputs(s.page, ui, inputsDir, ffmpegPaths().ffmpeg), { ipc: ["av_mux_hint", "start_tool"] });

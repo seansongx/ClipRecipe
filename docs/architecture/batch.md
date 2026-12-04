@@ -246,7 +246,7 @@ import RegionPicker, { PointPicker, type Rect, type Point } from "@/components/R
   任何移动失败都不删除源视频；输出与源同路径时不删除。删除默认移入回收站（`trash` crate），可改为永久删除；`RunExtras::dispose` 供测试替换。
   集成测试 `tests/m4_finish.rs` 覆盖成功、永久删除、失败、取消、移回（重命名 / 覆盖）、移回 + 删除。
 - **队列保存**（`queue.persist`）：前端在队列变化时（防抖）把未完成的任务交给 `save_queue`，写到配置目录 `queue.json`；启动时先 `restore_queue`
-  （丢弃不存在的视频并记录、取消已不存在的字幕 / 封面关联、缺少媒体信息的重新探测）再开始保存。关闭 `keepQueue` 时删除保存的内容。
+  再开始保存。离线项保留原顺序和附件，`recover_queue_tasks` 按原路径或新根目录下的相对路径找回并重新探测。关闭 `keepQueue` 时删除保存的内容。
 - **系统副作用**都在小函数里：`system::shutdown_now`（只在 30 秒倒计时 `system::Countdown` 结束时调用，倒计时 / 取消 / 丢弃即取消有单元测试，
   测试不会关机）、`commands::system::sync_tray`（托盘只在开启 `set.tray` 时创建；关闭窗口是否改为隐藏由纯函数 `should_hide_on_close` 决定）、
   `tauri_plugin_opener::open_path / open_url`（只在 Rust 端调用，不开放给前端，因此不需要新增 capability；网页只允许本项目 GitHub 地址）、

@@ -10,6 +10,7 @@ import {
   findSidecars,
   importPaths,
   restoreQueue,
+  recoverQueueTasks,
   saveQueue,
   prioritizeTask,
   startJobs,
@@ -39,6 +40,7 @@ export interface QueueItem {
   info: MediaInfo | null;
   /** 导入时探测失败的原因 */
   probeError: string | null;
+  offline?: boolean;
   state: TaskState | "idle";
   percent: number;
   speed: number;
@@ -61,12 +63,16 @@ export function planBatch(items: QueueItem[], skipDone: boolean) {
   const tasks: TaskSpec[] = [];
   const skipped: { id: string; path: string; reason: string }[] = [];
   let unreadable = 0;
+  let offline = 0;
   let completed = 0;
   let simulated = 0;
   items.forEach((item, index) => {
     if (isSimulated(item.id)) {
       simulated++;
       skipped.push({ id: item.id, path: item.path, reason: "模拟任务" });
+    } else if (item.offline) {
+      offline++;
+      skipped.push({ id: item.id, path: item.path, reason: "素材离线" });
     } else if (item.probeError && !item.info) {
       unreadable++;
       skipped.push({ id: item.id, path: item.path, reason: `无法读取：${item.probeError}` });
@@ -78,7 +84,7 @@ export function planBatch(items: QueueItem[], skipDone: boolean) {
       number: index + 1, subtitle: item.subtitle, cover: item.cover,
     });
   });
-  return { tasks, skipped, unreadable, completed, simulated };
+  return { tasks, skipped, unreadable, offline, completed, simulated };
 }
 
 export type SortKey = "name" | "duration" | "size";
@@ -113,7 +119,10 @@ interface QueueState {
   runIds: string[];
 
   addPaths: (paths: string[]) => Promise<void>;
-  addImported: (result: ImportResult) => number;
+  addImported: (result: ImportResult, missing?: Set<string>) => number;
+  recoveryMessage: string | null;
+  recovering: boolean;
+  recover: (ids: string[], newRoot?: string) => Promise<void>;
   /** 设置 / 清除所选视频关联的字幕或封面。 */
   setAttachment: (ids: string[], kind: AttachmentKind, path: string | null) => void;
   /** 全部重载：重新查找每个视频的同名字幕与封面（找不到的清除）。 */
@@ -167,6 +176,8 @@ export const useQueue = create<QueueState>((set, get) => ({
   runOutputs: [],
   runIds: [],
   anchor: null,
+  recovering: false,
+  recoveryMessage: null,
 
   addPaths: async (paths) => {
     if (paths.length === 0 || get().importing) return;
@@ -190,7 +201,7 @@ export const useQueue = create<QueueState>((set, get) => ({
     }
   },
 
-  addImported: (result) => {
+  addImported: (result, missing) => {
     const existing = new Set(get().items.map((item) => pathKey(item.path)));
     const fresh: QueueItem[] = [];
     for (const item of result.items) {
@@ -205,6 +216,7 @@ export const useQueue = create<QueueState>((set, get) => ({
         sourceRoot: item.sourceRoot,
         info: item.info,
         probeError: item.error,
+        offline: missing?.has(item.path) ?? false,
         state: "idle",
         percent: 0,
         speed: 0,
@@ -229,7 +241,7 @@ export const useQueue = create<QueueState>((set, get) => ({
   },
 
   reloadSidecars: async () => {
-    const items = get().items.filter((i) => !isSimulated(i.id));
+    const items = get().items.filter((i) => !i.offline && !isSimulated(i.id));
     if (items.length === 0) return;
     try {
       const found = await findSidecars(
@@ -255,12 +267,58 @@ export const useQueue = create<QueueState>((set, get) => ({
     const log = useLog.getState();
     try {
       const restored = await restoreQueue();
-      for (const path of restored.missing) log.add("warn", `上次未完成的任务已不存在，已移除：${path}`);
       for (const note of restored.notes) log.add("warn", note);
-      const added = get().addImported({ items: restored.items, skipped: 0, errors: [] });
-      if (added > 0) log.add("info", `已恢复上次未完成的 ${added} 个任务`);
+      const missing = new Set(restored.missing);
+      const added = get().addImported({ items: restored.items, skipped: 0, errors: [] }, missing);
+      if (added > 0) {
+        const message = `已恢复 ${restored.items.length - missing.size} 项`;
+        set({ recoveryMessage: message });
+        log.add("info", `${message}，${missing.size} 项离线`);
+      }
     } catch (e) {
       log.add("warn", `无法恢复上次的任务：${String(e)}`);
+    }
+  },
+
+  recover: async (ids, newRoot) => {
+    if (get().recovering || get().running) return;
+    const wanted = new Set(ids);
+    const rows = get().items.filter((i) => i.offline && wanted.has(i.id));
+    if (!rows.length) return;
+    set({ recovering: true });
+    try {
+      const result = await recoverQueueTasks(unfinishedTasks(rows), newRoot ?? null);
+      const missing = new Set(result.missing);
+      const found = new Map(rows.map((original, i) => [original.id, { original, hit: result.items[i] }]));
+      const keys = new Set(get().items.map((i) => pathKey(i.path)));
+      let count = 0;
+      let conflicts = 0;
+      const items = get().items.map((row) => {
+        const match = found.get(row.id);
+        if (!row.offline || !match || missing.has(row.path)) return row;
+        const { original, hit } = match;
+        if (pathKey(row.path) !== pathKey(hit.path) && keys.has(pathKey(hit.path))) {
+          conflicts++;
+          return row;
+        }
+        keys.add(pathKey(hit.path));
+        count++;
+        return {
+          ...row, path: hit.path, name: fileName(hit.path), sourceRoot: hit.sourceRoot, info: hit.info,
+          probeError: hit.error, offline: false,
+          subtitle: row.subtitle === original.subtitle ? hit.subtitle : row.subtitle,
+          cover: row.cover === original.cover ? hit.cover : row.cover,
+        };
+      });
+      const message = `本次找回 ${count} 项${conflicts ? `（${conflicts} 项目标已在队列中）` : ""}`;
+      set({ items, recoveryMessage: message });
+      const log = useLog.getState();
+      log.add("info", message);
+      for (const note of result.notes) log.add("warn", note);
+    } catch (e) {
+      set({ recoveryMessage: `重新检测失败：${String(e)}` });
+    } finally {
+      set({ recovering: false });
     }
   },
 
@@ -273,12 +331,13 @@ export const useQueue = create<QueueState>((set, get) => ({
       else if (item.state !== "running") drop.add(item.id);
     }
     const selected = new Set([...get().selected].filter((id) => !drop.has(id)));
-    set({ items: get().items.filter((item) => !drop.has(item.id)), selected });
+    const items = get().items.filter((item) => !drop.has(item.id));
+    set({ items, selected, recoveryMessage: items.length ? get().recoveryMessage : null });
   },
 
   clear: () => {
     const running = get().items.filter((i) => i.state === "running" || i.state === "waiting");
-    set({ items: running, selected: new Set() });
+    set({ items: running, selected: new Set(), recoveryMessage: null });
   },
 
   select: (id, mode) => {
@@ -543,6 +602,7 @@ export function unfinishedTasks(items: QueueItem[]): SavedTask[] {
       info: item.info,
       subtitle: item.subtitle,
       cover: item.cover,
+      offline: item.offline,
     }));
 }
 

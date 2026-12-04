@@ -104,6 +104,7 @@ function selectRange(visible: QueueItem[], id: string, filtered: boolean) {
 }
 
 function mediaSummary(item: QueueItem): string {
+  if (item.offline) return item.path;
   const info = item.info;
   if (!info) return item.probeError ?? "未读取媒体信息";
   const v = info.video;
@@ -274,7 +275,7 @@ const Row = memo(function Row({
               // 右键未选中的行时改为只选中它，菜单里的操作针对所选视频
               if (!selected) select(item.id, "single");
             }}
-            onDoubleClick={() => usePreview.getState().playSource(item)}
+            onDoubleClick={() => !item.offline && usePreview.getState().playSource(item)}
             className={cn(
               "group relative flex items-start gap-1.5 rounded-lg py-1.5 pr-2 pl-1",
               selected
@@ -325,7 +326,7 @@ const Row = memo(function Row({
               <StreamBadge title="文件内带字幕轨">CC</StreamBadge>
             )}
             {!item.cover && item.info?.hasCover && <StreamBadge title="文件内带封面">FC</StreamBadge>}
-            <span className={cn("shrink-0 text-xs tabular-nums", STATE_TONE[item.state])}>{status.label}</span>
+            <span className={cn("shrink-0 text-xs tabular-nums", item.offline ? "text-warning" : STATE_TONE[item.state])}>{item.offline ? "素材离线" : status.label}</span>
           </div>
           <p className={cn("truncate text-xs", item.probeError ? "text-destructive select-text" : "text-muted-foreground")}>
             {mediaSummary(item)}
@@ -346,6 +347,7 @@ const Row = memo(function Row({
               variant="ghost"
               size="icon-sm"
               aria-label="播放"
+              disabled={item.offline}
               tabIndex={-1}
               onClick={(e) => {
                 e.stopPropagation();
@@ -387,7 +389,7 @@ const Row = memo(function Row({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="min-w-44">
-        <ContextMenuItem onClick={() => usePreview.getState().playSource(item)}>
+        <ContextMenuItem disabled={item.offline} onClick={() => usePreview.getState().playSource(item)}>
           <Play /> 播放
           <ContextMenuShortcut>{keys.play}</ContextMenuShortcut>
         </ContextMenuItem>
@@ -499,7 +501,7 @@ function useListKeyboard(list: RefObject<HTMLUListElement | null>, visible: Queu
     const current = all[index];
     const native = e.nativeEvent;
     if (matchShortcut(native, "play")) {
-      if (!current) return;
+      if (!current || current.offline) return;
       usePreview.getState().playSource(current);
       e.preventDefault();
       return;

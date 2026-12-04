@@ -1,5 +1,5 @@
 // “当前视频”：预览、区域框选等以哪个队列视频为准。
-// 规则：队列中第一个被选中的视频；没有选中时取队列第一个；队列为空时为 null。
+// 在所选视频中取第一个在线项；没有选择时取队列中第一个在线项。
 // 模块表单可以用 useSelectedVideo() 读取（只读），例如显示源视频尺寸或为 RegionPicker 提供画面。
 
 import { useQueue, type QueueItem } from "./queue";
@@ -11,8 +11,7 @@ export interface SelectedVideo {
 }
 
 function pick(items: QueueItem[], selected: Set<string>): SelectedVideo | null {
-  const index = items.findIndex((i) => selected.has(i.id));
-  const at = index >= 0 ? index : 0;
+  const at = items.findIndex((i) => !i.offline && (!selected.size || selected.has(i.id)));
   const item = items[at];
   return item ? { item, number: at + 1 } : null;
 }

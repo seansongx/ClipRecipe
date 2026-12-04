@@ -1,10 +1,10 @@
 //! 未完成任务的保存与恢复（`queue.persist` / `set.keep-queue`）。
 //!
 //! 前端在队列变化时（防抖）把未完成的任务交给 [`save_queue`]，写到配置目录的 `queue.json`；
-//! 下次启动时 [`restore_queue`] 读回：已不存在的视频被丢弃（列在 `missing` 里，前端写进处理记录），
+//! 下次启动时 [`restore_queue`] 按原顺序读回；离线视频保留原路径与附件，待重新检测或指定新目录。
 //! 关联的字幕 / 封面已不存在的被取消关联（`notes`），缺少媒体信息的重新探测。
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +24,7 @@ pub struct SavedTask {
     pub info: Option<MediaInfo>,
     pub subtitle: Option<String>,
     pub cover: Option<String>,
+    pub offline: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -38,7 +39,7 @@ struct SavedQueue {
 #[serde(rename_all = "camelCase")]
 pub struct RestoredQueue {
     pub items: Vec<ImportedItem>,
-    /// 已不存在、被丢弃的视频
+    /// 以下路径在 items 中占据原来的位置，暂不能处理
     pub missing: Vec<String>,
     /// 其它说明（如关联的字幕已不存在）
     pub notes: Vec<String>,
@@ -78,44 +79,105 @@ pub fn restore_queue(
     };
     let saved: SavedQueue =
         serde_json::from_str(&text).map_err(|e| format!("保存的队列已损坏：{e}"))?;
+    Ok(recover_tasks(saved.tasks, None, probe))
+}
+
+/// 按来源目录的相对路径尝试找回。每项返回一个结果，未命中时保留原项供下次重试。
+pub fn recover_tasks(
+    tasks: Vec<SavedTask>,
+    new_root: Option<&Path>,
+    probe: impl Fn(&Path) -> Result<MediaInfo, String>,
+) -> RestoredQueue {
     let mut out = RestoredQueue::default();
-    for task in saved.tasks {
-        let video = Path::new(&task.path);
-        if !video.is_file() {
+    for task in tasks {
+        let original = Path::new(&task.path);
+        let root = task
+            .source_root
+            .as_deref()
+            .map(Path::new)
+            .or_else(|| original.parent());
+        let relocate = |path: &Path| {
+            let rel = path.strip_prefix(root?).ok()?;
+            if !rel
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+            {
+                return None;
+            }
+            Some(new_root?.join(rel))
+        };
+        let target = match new_root {
+            Some(_) => relocate(original),
+            None => Some(original.to_owned()),
+        };
+        let mut item = ImportedItem {
+            path: task.path.clone(),
+            source_root: task.source_root.clone(),
+            info: task.info,
+            error: None,
+            sidecars: Sidecars {
+                subtitle: task.subtitle,
+                cover: task.cover,
+            },
+        };
+        let Some(video) = target.filter(|p| p.is_file()) else {
             out.missing.push(task.path);
+            out.items.push(item);
             continue;
+        };
+        if task.offline || new_root.is_some() || item.info.is_none() {
+            match probe(&video) {
+                Ok(info) if info.video.is_some() => item.info = Some(info),
+                result => {
+                    let error = match result {
+                        Ok(info) => {
+                            if !task.offline && new_root.is_none() {
+                                item.info = Some(info);
+                            }
+                            "文件中没有视频流".to_owned()
+                        }
+                        Err(e) => e,
+                    };
+                    if task.offline || new_root.is_some() {
+                        out.notes
+                            .push(format!("无法找回 {}：{error}", video.display()));
+                        out.missing.push(task.path);
+                        out.items.push(item);
+                        continue;
+                    }
+                    item.error = Some(error);
+                }
+            }
         }
         let mut keep_file = |file: Option<String>, what: &str| {
             let file = file?;
-            if Path::new(&file).is_file() {
-                Some(file)
+            let path = relocate(Path::new(&file))
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| Path::new(&file).to_owned());
+            if path.is_file() {
+                Some(path.to_string_lossy().into_owned())
             } else {
-                out.notes
-                    .push(format!("{} 关联的{what}已不存在：{file}", task.path));
+                out.notes.push(format!(
+                    "{} 关联的{what}已不存在：{}",
+                    video.display(),
+                    path.display()
+                ));
                 None
             }
         };
-        let sidecars = Sidecars {
-            subtitle: keep_file(task.subtitle, "字幕"),
-            cover: keep_file(task.cover, "封面"),
+        item.sidecars = Sidecars {
+            subtitle: keep_file(item.sidecars.subtitle, "字幕"),
+            cover: keep_file(item.sidecars.cover, "封面"),
         };
-        let (info, error) = match task.info {
-            Some(info) => (Some(info), None),
-            None => match probe(video) {
-                Ok(info) if info.video.is_some() => (Some(info), None),
-                Ok(info) => (Some(info), Some("文件中没有视频流".to_owned())),
-                Err(e) => (None, Some(e)),
-            },
-        };
-        out.items.push(ImportedItem {
-            path: task.path,
-            source_root: task.source_root,
-            info,
-            error,
-            sidecars,
-        });
+        item.path = video.to_string_lossy().into_owned();
+        if let Some(root) = new_root {
+            if item.source_root.is_some() {
+                item.source_root = Some(root.to_string_lossy().into_owned());
+            }
+        }
+        out.items.push(item);
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -124,7 +186,7 @@ mod tests {
     use crate::ffmpeg::VideoStream;
 
     #[test]
-    fn save_restore_drops_missing_and_reprobes() {
+    fn save_restore_preserves_missing_and_reprobes() {
         let dir = std::env::temp_dir().join(format!("cr-persist-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -172,13 +234,14 @@ mod tests {
         };
         let restored = restore_queue(&file, probe).unwrap();
         assert_eq!(probed.get(), 1, "只探测缺少信息的 b");
-        assert_eq!(restored.items.len(), 2);
+        assert_eq!(restored.items.len(), 3);
         assert_eq!(restored.items[0].info, Some(info));
         assert_eq!(restored.items[0].sidecars.subtitle, Some(s(&srt)));
         assert_eq!(restored.items[0].sidecars.cover, None);
         assert_eq!(restored.items[1].info.as_ref().unwrap().duration, 7.0);
         assert_eq!(restored.items[1].source_root, Some(s(&dir)));
         assert_eq!(restored.missing, [s(&dir.join("deleted.mp4"))]);
+        assert_eq!(restored.items[2].path, restored.missing[0]);
         assert_eq!(restored.notes.len(), 1);
 
         save_queue(&file, &[]).unwrap();

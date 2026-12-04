@@ -664,6 +664,7 @@ export function listSystemFonts(): Promise<SystemFont[]> {
 // ---------- 队列保存与同名资源（queue.persist、queue.sidecar） ----------
 
 export interface SavedTask {
+  offline?: boolean;
   path: string;
   sourceRoot: string | null;
   info: MediaInfo | null;
@@ -673,13 +674,15 @@ export interface SavedTask {
 
 export interface RestoredQueue {
   items: ImportedItem[];
-  /** 已不存在、被丢弃的视频 */
+  /** items 中暂时无法访问的视频，仍保留原顺序和附件 */
   missing: string[];
   notes: string[];
 }
 
 export const saveQueue = (tasks: SavedTask[]) => call<void>("save_queue", { tasks });
 export const restoreQueue = () => call<RestoredQueue>("restore_queue");
+export const recoverQueueTasks = (tasks: SavedTask[], newRoot: string | null) =>
+  call<RestoredQueue>("recover_queue_tasks", { tasks, newRoot });
 export const findSidecars = (paths: string[], options: SidecarOptions) =>
   call<{ subtitle: string | null; cover: string | null }[]>("find_sidecars", { paths, options });
 

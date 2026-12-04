@@ -141,6 +141,7 @@ pub fn run() {
             commands::fonts::list_system_fonts,
             commands::queue::save_queue,
             commands::queue::restore_queue,
+            commands::queue::recover_queue_tasks,
             commands::queue::find_sidecars,
             commands::system::schedule_shutdown,
             commands::system::cancel_shutdown,

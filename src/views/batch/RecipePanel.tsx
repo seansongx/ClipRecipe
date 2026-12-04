@@ -274,6 +274,7 @@ function RecipeFooter({ outputBox, outputDropTarget }: OutputDropProps) {
           处理 {plan.tasks.length} 个，预计输出 {plan.tasks.length * fission} 个
           {plan.completed > 0 && ` · 跳过已完成 ${plan.completed} 个`}
           {plan.unreadable > 0 && ` · 无法读取 ${plan.unreadable} 个`}
+          {plan.offline > 0 && ` · 素材离线 ${plan.offline} 个`}
           {plan.simulated > 0 && ` · 模拟任务 ${plan.simulated} 个`}
         </p>
       )}

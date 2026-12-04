@@ -16,7 +16,7 @@ pub async fn save_queue(app: AppHandle, tasks: Vec<SavedTask>) -> Result<(), Str
     blocking(move || persist::save_queue(&file, &tasks)).await?
 }
 
-/// 读取上次保存的任务：丢弃已不存在的视频，缺少媒体信息的重新探测。
+/// 按原顺序恢复任务，标出离线视频。
 #[tauri::command]
 pub async fn restore_queue(app: AppHandle) -> Result<RestoredQueue, String> {
     let file = config_dir(&app)?.join(QUEUE_FILE);
@@ -25,6 +25,18 @@ pub async fn restore_queue(app: AppHandle) -> Result<RestoredQueue, String> {
         persist::restore_queue(&file, |p: &Path| ffmpeg::probe(&ffprobe, p))
     })
     .await?
+}
+
+#[tauri::command]
+pub async fn recover_queue_tasks(
+    tasks: Vec<SavedTask>,
+    new_root: Option<PathBuf>,
+) -> Result<RestoredQueue, String> {
+    blocking(move || {
+        let ffprobe = ffmpeg::locate().ffprobe;
+        persist::recover_tasks(tasks, new_root.as_deref(), |p| ffmpeg::probe(&ffprobe, p))
+    })
+    .await
 }
 
 /// 查找一批视频的同名字幕 / 封面（队列菜单“全部重载”）。

@@ -118,7 +118,7 @@ export function videosInScope(items: QueueItem[], selected: Set<string>, scope: 
   const tasks: TaskSpec[] = [];
   items.forEach((item, index) => {
     if (scope === "selected" && !selected.has(item.id)) return;
-    if (item.probeError && !item.info) return;
+    if (item.offline || (item.probeError && !item.info)) return;
     tasks.push({ id: item.id, path: item.path, sourceRoot: item.sourceRoot, info: item.info, number: index + 1 });
   });
   return tasks;

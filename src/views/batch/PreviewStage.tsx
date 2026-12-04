@@ -66,6 +66,7 @@ export default function PreviewStage() {
   const settings = useSettings((s) => s.settings);
   const modalOpen = usePreview((s) => s.open);
   const running = useQueue((s) => s.running);
+  const hasItems = useQueue((s) => s.items.length > 0);
 
   const view = useStage((s) => s.view);
   const time = useStage((s) => s.time);
@@ -132,7 +133,7 @@ export default function PreviewStage() {
   if (!isTauri) {
     body = <Message>预览需要在桌面应用中使用</Message>;
   } else if (!item) {
-    body = <Message>队列为空，添加视频后在这里查看效果</Message>;
+    body = <Message>{hasItems ? "素材离线，找回文件或选择在线视频后可预览" : "队列为空，添加视频后在这里查看效果"}</Message>;
   } else if (view === "source") {
     if (source.error) body = <Message error>{source.error}</Message>;
     else if (source.frame) body = <Frame src={source.frame.url} alt={`「${item.name}」原片画面`} />;

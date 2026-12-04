@@ -16,8 +16,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import Hint from "@/components/Hint";
-import { isTauri } from "@/lib/backend";
-import { formatDuration } from "@/lib/format";
+import { isTauri, pickFolder } from "@/lib/backend";
+import { dirName, formatDuration } from "@/lib/format";
 import { useShortcutLabels } from "@/lib/shortcuts";
 import { addFolder, addVideos } from "@/state/open";
 import { useQueue, type SortKey } from "@/state/queue";
@@ -27,6 +27,55 @@ import QueueList, { matchesFilter, type StatusFilter } from "./QueueList";
 import { requestRemove } from "./RemoveConfirm";
 import BatchResults from "./BatchResults";
 import type { DropHover } from "./useWindowDrop";
+
+function QueueRecovery() {
+  const items = useQueue((s) => s.items);
+  const message = useQueue((s) => s.recoveryMessage);
+  const recovering = useQueue((s) => s.recovering);
+  const running = useQueue((s) => s.running);
+  const busy = recovering || running;
+  const groups = new Map<string, string[]>();
+  const offline = items.filter((i) => i.offline);
+  for (const item of offline) {
+    const root = item.sourceRoot ?? (dirName(item.path) || "/");
+    const ids = groups.get(root) ?? [];
+    ids.push(item.id);
+    groups.set(root, ids);
+  }
+  if (!items.length || (!message && !offline.length)) return null;
+  const recover = useQueue.getState().recover;
+  const relocate = async (ids: string[]) => {
+    try {
+      const root = await pickFolder();
+      if (root) await recover(ids, root);
+    } catch (e) {
+      useQueue.setState({ recoveryMessage: `无法选择目录：${String(e)}` });
+    }
+  };
+  return (
+    <div className="mx-3 mb-2 space-y-1 rounded-md bg-muted px-2 py-1.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <span role="status">{message}{offline.length > 0 && `，${offline.length} 项离线`}</span>
+        {offline.length > 0 ? (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void recover(offline.map((i) => i.id))}>
+            {recovering ? "检测中…" : "重新检测"}
+          </Button>
+        ) : <Button size="sm" variant="ghost" onClick={() => useQueue.setState({ recoveryMessage: null })}>关闭提示</Button>}
+      </div>
+      {offline.length > 0 && <details>
+        <summary className="cursor-pointer">素材已移动？按原目录找回</summary>
+        <div className="max-h-36 overflow-auto">
+          {[...groups].map(([root, ids]) => (
+            <div key={root} className="flex items-center gap-1 py-1">
+              <span className="min-w-0 flex-1 break-all">{root}（{ids.length} 项）</span>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void relocate(ids)}>选择新目录</Button>
+            </div>
+          ))}
+        </div>
+      </details>}
+    </div>
+  );
+}
 
 const SORT_OPTIONS: { value: string; label: string; key: SortKey; descending: boolean }[] = [
   { value: "name-asc", label: "名称 A→Z", key: "name", descending: false },
@@ -184,6 +233,7 @@ export default function QueuePanel({ hover }: { hover: DropHover }) {
           <MoreMenu filter={filter} />
         </div>
       </header>
+      <QueueRecovery />
       {items.length > 0 && (
         <div className="shrink-0 px-3 pb-2.5">
           <ToggleGroup

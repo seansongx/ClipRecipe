@@ -2,15 +2,16 @@
 // 左栏分类（竖向 Tabs）、中栏搜索 + 当前分类的工具（竖向 Tabs，选中项用组件自带的选中态）、右栏是选中工具的工作区。
 // 选中的工具在 state/tools.ts 的 openId：批量处理页的工具菜单经 useTools.open 跳到这里并选中；没有选中时选第一个。
 
-import { useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Search, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsTrigger } from "@/components/ui/tabs";
 import VerticalTabsList from "@/components/VerticalTabsList";
-import { TOOLS, groupBy } from "@/features/registry";
+import { TOOLS, groupBy, type Feature } from "@/features/registry";
 import { useTools } from "@/state/tools";
 import ToolWorkspace, { STATUS_LABEL, TOOL_PANEL_ID, toolTabId } from "./tools/ToolWorkspace";
 
@@ -47,23 +48,22 @@ function Categories({ value, onChange }: { value: string; onChange: (value: stri
   );
 }
 
-function ToolList({ query, category }: { query: string; category: string }) {
+function matchingTools(query: string, category: string) {
+  const q = query.trim().toLowerCase();
+  if (q) return TOOLS.filter((t) => `${t.name}${t.summary}${t.id}`.toLowerCase().includes(q));
+  return category === ALL ? TOOLS : TOOLS.filter((t) => t.group === category);
+}
+
+function ToolList({ tools, heading }: { tools: Feature[]; heading: string }) {
   const openId = useTools((s) => s.openId);
   const runningId = useTools((s) => (s.run?.running ? s.run.toolId : null));
   const select = useTools((s) => s.select);
 
-  const tools = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (q) return TOOLS.filter((t) => `${t.name}${t.summary}${t.id}`.toLowerCase().includes(q));
-    return category === ALL ? TOOLS : TOOLS.filter((t) => t.group === category);
-  }, [query, category]);
-
-  const heading = `${query.trim() ? "搜索结果" : category === ALL ? "全部工具" : category} · ${tools.length} 个`;
   return (
     <>
-      <p className="px-2.5 pt-1 pb-2 text-xs font-medium text-muted-foreground">{heading}</p>
+      <p className="px-2.5 pt-1 pb-2 text-xs font-medium text-muted-foreground">{heading} · {tools.length} 个</p>
       {tools.length === 0 ? (
-        <p className="px-2.5 py-4 text-xs text-muted-foreground">没有匹配的工具</p>
+        <p role="status" className="px-2.5 py-4 text-xs text-muted-foreground">没有匹配的工具</p>
       ) : (
         <Tabs value={openId ?? ""} onValueChange={(v) => select(String(v))} orientation="vertical" className="gap-0">
           <VerticalTabsList aria-label="工具" className={FLAT_LIST}>
@@ -96,14 +96,18 @@ function ToolList({ query, category }: { query: string; category: string }) {
 export default function ToolboxView() {
   const openId = useTools((s) => s.openId);
   const [query, setQuery] = useState("");
-  const groupOf = (id: string | null) => TOOLS.find((t) => t.id === id)?.group ?? ALL;
-  const [category, setCategory] = useState(() => groupOf(openId));
-  const [seen, setSeen] = useState(openId);
+  const [category, setCategory] = useState(() => TOOLS.find((t) => t.id === openId)?.group ?? ALL);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const tools = matchingTools(query, category);
+  const runId = useTools((s) => s.run?.running ? s.run.toolId : null);
+  const hiddenRun = runId && !tools.some((t) => t.id === runId) ? TOOLS.find((t) => t.id === runId) : null;
 
-  // 从别处（批量处理页的工具菜单）选中了不在当前分类里的工具时，切到它的分类
-  if (seen !== openId) {
-    setSeen(openId);
-    if (!query.trim() && category !== ALL && groupOf(openId) !== category) setCategory(groupOf(openId));
+  function setFilter(nextQuery: string, nextCategory: string, preferredId = openId) {
+    const matches = matchingTools(nextQuery, nextCategory);
+    const nextId = matches.some((t) => t.id === preferredId) ? preferredId : matches[0]?.id ?? null;
+    setQuery(nextQuery);
+    setCategory(nextCategory);
+    if (openId !== nextId) useTools.getState().select(nextId);
   }
 
   useEffect(() => {
@@ -113,7 +117,7 @@ export default function ToolboxView() {
   return (
     <div className="flex h-full">
       <nav className="w-[200px] shrink-0 border-r bg-card px-2 py-3">
-        <Categories value={category} onChange={setCategory} />
+        <Categories value={category} onChange={(value) => setFilter("", value)} />
       </nav>
 
       <section aria-label="工具列表" className="flex w-[300px] shrink-0 flex-col border-r bg-card">
@@ -123,16 +127,30 @@ export default function ToolboxView() {
               <Search />
             </InputGroupAddon>
             <InputGroupInput
+              ref={searchInput}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => setFilter(e.target.value, e.target.value.trim() ? ALL : category)}
               placeholder="搜索工具"
               aria-label="搜索工具"
             />
+            {query && (
+              <InputGroupAddon align="inline-end">
+                <Button variant="ghost" size="icon-sm" aria-label="清除搜索" onClick={() => {
+                  setFilter("", category);
+                  searchInput.current?.focus();
+                }}><X /></Button>
+              </InputGroupAddon>
+            )}
           </InputGroup>
         </div>
         <ScrollArea className="min-h-0 flex-1">
           <div className="px-2 pb-3">
-            <ToolList query={query} category={category} />
+            <ToolList tools={tools} heading={query.trim() ? "搜索结果" : category === ALL ? "全部工具" : category} />
+            {hiddenRun && (
+              <Button variant="link" size="sm" onClick={() => setFilter("", hiddenRun.group, hiddenRun.id)}>
+                查看运行中的{hiddenRun.name}
+              </Button>
+            )}
           </div>
         </ScrollArea>
       </section>

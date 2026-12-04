@@ -62,7 +62,7 @@ interface ToolsState {
   /** 选中这个工具并切到工具箱页（批量处理页的工具菜单用）；不给 scope 时按队列有无选中项决定处理范围 */
   open: (id: string, scope?: VideoScope) => void;
   /** 只在工具箱里选中工具（不改页面、不改处理范围） */
-  select: (id: string) => void;
+  select: (id: string | null) => void;
   setParams: (id: string, patch: Partial<ToolParams>) => void;
   resetParams: (id: string) => void;
   setFolder: (id: string, key: string, path: string) => void;
@@ -157,7 +157,7 @@ export const useTools = create<ToolsState>((set, get) => ({
   },
   select: (id) => {
     set({ openId: id });
-    loadToolDef(id).catch(() => {});
+    if (id) loadToolDef(id).catch(() => {});
   },
 
   setParams: (id, patch) => {

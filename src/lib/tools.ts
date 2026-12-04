@@ -51,6 +51,10 @@ export const stopTool = () => call<void>("stop_tool");
 export const cancelToolItem = (id: string) => call<boolean>("cancel_tool_item", { id });
 export const toolRunning = () => call<boolean>("tool_running");
 
+export const avMuxHint = (request: {
+  video: string; audio: string; pairing: string; recursive: boolean; speedFit: boolean; seed: number;
+}) => call<string>("av_mux_hint", request);
+
 /** 工具预览请求（后端 tools::preview::ToolPreviewSpec）：第一个选中视频的一段低清片段经工具处理。 */
 export interface ToolPreviewSpec {
   tool: string;

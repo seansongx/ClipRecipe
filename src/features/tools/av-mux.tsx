@@ -1,6 +1,11 @@
 // tool.av-mux 音视频合成。后端：src-tauri/src/tools/av_mux.rs
 
 import ChoiceGroup from "@/components/ChoiceGroup";
+import { useEffect, useState } from "react";
+import { isTauri } from "@/lib/backend";
+import { avMuxHint } from "@/lib/tools";
+import { useSettings } from "@/state/settings";
+import { useTools } from "@/state/tools";
 import NumberInput from "@/components/NumberInput";
 import ParamField from "@/components/ParamField";
 import { Switch } from "@/components/ui/switch";
@@ -28,6 +33,26 @@ const PAIRING_HINTS: Record<Pairing, string> = {
 };
 
 function AvMuxForm({ value, onChange }: ToolFormProps<AvMuxParams>) {
+  const folders = useTools((s) => s.folders["tool.av-mux"]);
+  const seed = useTools((s) => s.avMuxSeed);
+  const speedFit = useSettings((s) => s.settings.speedFit);
+  const recursive = useSettings((s) => s.settings.recursive);
+  const audio = folders?.audio?.trim() ?? "";
+  const video = folders?.video?.trim() ?? "";
+  const pairing = value.pairing;
+  const [sample, setSample] = useState("");
+  useEffect(() => {
+    setSample("");
+    if (!isTauri || !video || !audio) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      avMuxHint({ video, audio, pairing, recursive, speedFit, seed }).then(
+        (hint) => { if (active) setSample(hint); },
+        (e) => { if (active) setSample(`无法估算首组时长：${String(e)}`); },
+      );
+    }, 300);
+    return () => { active = false; clearTimeout(timer); };
+  }, [video, audio, pairing, recursive, speedFit, seed]);
   return (
     <>
       <ParamField label="配对" hint={PAIRING_HINTS[value.pairing]}>
@@ -75,7 +100,12 @@ function AvMuxForm({ value, onChange }: ToolFormProps<AvMuxParams>) {
           />
         </WithUnit>
       </ParamField>
-      <ParamField label="循环音频" hint="时长跟随视频：音频较短时循环（关闭则补静音），较长时截断。视频直接复制，不重编码。">
+      <ParamField label="循环音频" hint={<>
+        {speedFit
+          ? "变速适应已开启。适应生效时视频重编码至音频时长；仅在直接复制视频时，短音频才按此开关循环或补静音。"
+          : "时长跟随视频，视频直接复制。短音频开启循环后重复播放，关闭则补静音；长音频截断。"}
+        {sample && <span className="mt-1 block" role="status">{sample}</span>}
+      </>}>
         <Switch aria-label="循环音频" checked={value.loopAudio} onCheckedChange={(loopAudio) => onChange({ loopAudio })} />
       </ParamField>
     </>

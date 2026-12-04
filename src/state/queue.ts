@@ -55,6 +55,24 @@ export interface QueueItem {
 
 export type AttachmentKind = "subtitle" | "cover";
 
+/** 和实际提交共用队列序号、探测信息及跳过规则。 */
+export function planBatch(items: QueueItem[], skipDone: boolean) {
+  const tasks: TaskSpec[] = [];
+  let unreadable = 0;
+  let completed = 0;
+  let simulated = 0;
+  items.forEach((item, index) => {
+    if (isSimulated(item.id)) simulated++;
+    else if (item.probeError && !item.info) unreadable++;
+    else if (skipDone && item.state === "done") completed++;
+    else tasks.push({
+      id: item.id, path: item.path, sourceRoot: item.sourceRoot, info: item.info,
+      number: index + 1, subtitle: item.subtitle, cover: item.cover,
+    });
+  });
+  return { tasks, unreadable, completed, simulated };
+}
+
 export type SortKey = "name" | "duration" | "size";
 
 export interface RunStats {
@@ -330,23 +348,9 @@ export const useQueue = create<QueueState>((set, get) => ({
     const log = useLog.getState();
     const { settings } = useSettings.getState();
 
-    const tasks: TaskSpec[] = [];
-    items.forEach((item, index) => {
-      if (isSimulated(item.id)) return;
-      if (item.probeError && !item.info) return;
-      if (settings.skipDone && item.state === "done") return;
-      tasks.push({
-        id: item.id,
-        path: item.path,
-        sourceRoot: item.sourceRoot,
-        info: item.info,
-        number: index + 1,
-        subtitle: item.subtitle,
-        cover: item.cover,
-      });
-    });
+    const { tasks } = planBatch(items, settings.skipDone);
     if (tasks.length === 0) {
-      log.add("warn", items.length === 0 ? "队列为空" : "没有需要处理的视频（已完成的会被跳过）");
+      log.add("warn", items.length === 0 ? "队列为空" : "当前队列没有可处理的视频，请查看开始按钮上方的跳过原因");
       return;
     }
     const ids = new Set(tasks.map((t) => t.id));

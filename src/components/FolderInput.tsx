@@ -14,6 +14,7 @@ export default function FolderInput({
   placeholder = "选择或粘贴文件夹",
   className,
   boxRef,
+  errorId,
   dropTarget = false,
 }: {
   value: string;
@@ -24,6 +25,7 @@ export default function FolderInput({
   className?: string;
   /** 窗口拖放时用来判断是否落在这个框上（见 components/useFolderDrop.ts） */
   boxRef?: Ref<HTMLDivElement>;
+  errorId?: string;
   /** 正有文件夹拖到这个框上（高亮） */
   dropTarget?: boolean;
 }) {
@@ -43,6 +45,8 @@ export default function FolderInput({
       <InputGroupInput
         value={value}
         aria-label={label}
+        aria-invalid={errorId ? true : undefined}
+        aria-describedby={errorId}
         placeholder={dropTarget ? "松开以设为此文件夹" : placeholder}
         onChange={(e) => onChange(e.target.value)}
         onPaste={(e) => {

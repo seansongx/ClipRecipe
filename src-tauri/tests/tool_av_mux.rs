@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use cliprecipe_lib::ffmpeg::{self, FfmpegPaths};
 use cliprecipe_lib::jobs::RunSummary;
+use cliprecipe_lib::tools::av_mux::{first_pair_hint, AvMuxParams};
 use common::*;
 use serde_json::{json, Value};
 use tool_support::*;
@@ -40,6 +41,52 @@ fn run(dir: &TempDir, audio: &Path, videos: &Path, params: Value) -> (RunSummary
     )
     .wait();
     (summary, c)
+}
+
+#[test]
+fn first_pair_estimate_matches_twenty_second_output() {
+    let paths = ffmpeg_paths();
+    let dir = TempDir::new("av-mux-estimate");
+    let videos = dir.join("video");
+    let audios = dir.join("audio");
+    let source = videos.join("sample.mp4");
+    video(&paths, &source, 10.0);
+    tone(&paths, &audios.join("sample.wav"), 1000, 20.0);
+    let folders = BTreeMap::from([("audio".into(), audios), ("video".into(), videos)]);
+    let mut config = tool_config(&paths, &dir.join("out"), &dir.join("tmp"));
+    config.settings.speed_fit = true;
+    let hint = first_pair_hint(
+        &paths.ffprobe,
+        &AvMuxParams::default(),
+        &folders,
+        &config.settings,
+        config.seed,
+    )
+    .unwrap();
+    assert!(
+        hint.contains("sample.mp4 + sample.wav")
+            && hint.contains("预计输出 20 秒")
+            && hint.contains("重新编码"),
+        "{hint}"
+    );
+    let c = collector();
+    let summary = start_tool(
+        config,
+        registered("tool.av-mux", json!({})),
+        &[],
+        &folders,
+        &c,
+    )
+    .wait();
+    assert_eq!(summary.done, 1, "{:#?}", c.snapshot());
+    let output = &done_outputs(&c, "tool.av-mux#1")[0];
+    let media = streams(&paths, output);
+    assert_close(media.video, 20.0, 0.1, "成片视频时长");
+    assert_close(media.audio.unwrap(), 20.0, 0.1, "成片音频时长");
+    assert_ne!(
+        video_packets_md5(&paths, output),
+        video_packets_md5(&paths, &source)
+    );
 }
 
 #[test]

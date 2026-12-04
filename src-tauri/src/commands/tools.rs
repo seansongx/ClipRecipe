@@ -126,6 +126,39 @@ pub async fn start_tool(
     })
 }
 
+/// 只探测首组配对，供工作区显示预计时长及编码策略。
+#[tauri::command]
+pub async fn av_mux_hint(
+    video: String,
+    audio: String,
+    pairing: tools::av_mux::Pairing,
+    recursive: bool,
+    speed_fit: bool,
+    seed: u64,
+) -> Result<String, String> {
+    blocking(move || {
+        let folders = BTreeMap::from([
+            (tools::av_mux::VIDEO.into(), PathBuf::from(video.trim())),
+            (tools::av_mux::AUDIO.into(), PathBuf::from(audio.trim())),
+        ]);
+        tools::av_mux::first_pair_hint(
+            &ffmpeg::locate().ffprobe,
+            &tools::av_mux::AvMuxParams {
+                pairing,
+                ..Default::default()
+            },
+            &folders,
+            &Settings {
+                recursive,
+                speed_fit,
+                ..Default::default()
+            },
+            seed,
+        )
+    })
+    .await?
+}
+
 /// 停止当前工具运行。
 #[tauri::command]
 pub fn stop_tool(state: State<'_, AppState>) -> Result<(), String> {

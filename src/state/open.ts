@@ -11,7 +11,7 @@ export function openPaths(paths: string[]): void {
   const videos = paths.filter((p) => !isRecipeFile(p));
   if (recipes.length > 0) {
     void useRecipe.getState().importFile(recipes[0]);
-    if (recipes.length > 1) useLog.getState().add("warn", "一次只能加载一个配方文件，已加载第一个");
+    if (recipes.length > 1) useLog.getState().add("warn", "一次只能加载一个配方文件，仅尝试打开第一个");
   }
   if (videos.length > 0) void useQueue.getState().addPaths(videos);
 }

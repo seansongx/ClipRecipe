@@ -132,6 +132,7 @@ pub fn run() {
             commands::preview::release_preview_file,
             commands::preview::allow_media_file,
             commands::tools::start_tool,
+            commands::tools::av_mux_hint,
             commands::tools::stop_tool,
             commands::tools::cancel_tool_item,
             commands::tools::tool_running,

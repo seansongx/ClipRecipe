@@ -80,6 +80,7 @@ function Inputs({
   const selected = useQueue((s) => s.selected);
   const scope = useTools((s) => s.scope);
   const folders = useTools((s) => s.folders[def.id]);
+  const error = useTools((s) => s.startError);
   const { setScope, setFolder } = useTools.getState();
   const selectedCount = items.filter((i) => selected.has(i.id)).length;
   return (
@@ -107,6 +108,7 @@ function Inputs({
         <FolderInput
           key={slot.key}
           label={slot.label}
+          errorId={error?.toolId === def.id && error.folder === slot.key ? "tool-start-error" : undefined}
           value={folders?.[slot.key] ?? ""}
           onChange={(path) => setFolder(def.id, slot.key, path)}
           placeholder="选择、粘贴或拖入文件夹"
@@ -169,6 +171,7 @@ function ItemRow({ item, active }: { item: ToolRunItem; active: boolean }) {
 function LoadedToolBody({ def }: { def: ToolDef }) {
   const id = def.id;
   const run = useTools((s) => s.run);
+  const startError = useTools((s) => s.startError);
   const params = useTools((s) => s.params[id]);
   const { setParams, resetParams, setFolder, start, stop } = useTools.getState();
   const bitrateNote = useBitrateNote();
@@ -249,6 +252,9 @@ function LoadedToolBody({ def }: { def: ToolDef }) {
       </div>
 
       <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t bg-card px-6 py-3">
+        {startError?.toolId === id && (
+          <p role="alert" id="tool-start-error" className="w-full text-xs text-destructive">{startError.message}</p>
+        )}
         <span className="text-xs text-muted-foreground tabular-nums">
           {otherRunning
             ? `“${otherName ?? ""}”正在运行，结束后才能开始新的工具`

@@ -141,13 +141,20 @@ impl Recipe {
         }
         let mut warnings = Vec::new();
         let mut recipe = Recipe::default();
+        let mut modules = serde_json::to_value(&recipe.modules).map_err(|e| e.to_string())?;
+        let has_known_module = input
+            .get("modules")
+            .and_then(Value::as_object)
+            .is_some_and(|saved| saved.keys().any(|id| modules.get(id).is_some()));
+        if !has_known_module && !input.contains_key("fission") {
+            return Err("未找到可识别的配方模块或裂变次数，请选择 ClipRecipe 配方文件".into());
+        }
         if let Some(fission) = input.get("fission") {
             match serde_json::from_value::<u32>(fission.clone()) {
                 Ok(n) => recipe.fission = n.clamp(1, MAX_FISSION),
                 Err(_) => warnings.push("裂变次数无效，已使用默认值".to_owned()),
             }
         }
-        let mut modules = serde_json::to_value(&recipe.modules).map_err(|e| e.to_string())?;
         match input.get("modules") {
             None => {}
             Some(Value::Object(saved_modules)) => {
@@ -296,6 +303,19 @@ mod tests {
 
     #[test]
     fn lenient_load_checks_version_and_shape() {
+        for text in [
+            r#"{"title":"示例"}"#,
+            "{}",
+            r#"{"version":1}"#,
+            r#"{"modules":{"other":{}}}"#,
+        ] {
+            assert!(Recipe::from_json_lenient(text)
+                .unwrap_err()
+                .contains("未找到可识别"));
+        }
+        let old =
+            Recipe::from_json_lenient(r#"{"modules":{"pipe.crop":{"enabled":true}}}"#).unwrap();
+        assert!(old.recipe.modules.crop.enabled);
         assert!(Recipe::from_json_lenient(r#"{"version":2}"#)
             .unwrap_err()
             .contains("请升级"));

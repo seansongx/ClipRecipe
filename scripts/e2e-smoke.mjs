@@ -33,6 +33,7 @@ import path from "node:path";
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { Cdp, Page, sleep, waitForPage } from "./e2e-cdp.mjs";
 import { checkQueueControls } from "./e2e-queue-controls.mjs";
+import { checkRecipeImport, checkBatchCounts, checkMuxInputs } from "./e2e-batch-inputs.mjs";
 import { startFakeFfmpegServer } from "./e2e-ffmpeg-server.mjs";
 import {
   DEBUG_EXE,
@@ -2076,6 +2077,11 @@ async function debugPanelScenarios(s, media) {
   const queueFile = path.join(s.configDir, "queue.json");
   const settingsFile = path.join(s.configDir, "settings.json");
   const FAKE = /示例视频|debug-sim-/;
+  const inputsDir = w("batch-inputs");
+  fs.mkdirSync(inputsDir, { recursive: true });
+  await scenario(s, "配方导入拒绝无关 JSON", () => checkRecipeImport(s.page, ui, inputsDir), { ipc: ["load_recipe_file"] });
+  await scenario(s, "开始前预估与实际输出一致", () => checkBatchCounts(s.page, ui, inputsDir, media));
+  await scenario(s, "音视频合成启动反馈与首组时长", () => checkMuxInputs(s.page, ui, inputsDir, ffmpegPaths().ffmpeg), { ipc: ["av_mux_hint", "start_tool"] });
 
   await scenario(s, "确认永久删除、取消选中的等待项与筛选内全选", () => checkQueueControls(s.page));
 

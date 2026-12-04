@@ -36,6 +36,7 @@ function persist(recipe: Recipe) {
 
 interface RecipeState {
   recipe: Recipe;
+  importError: string | null;
   /** 整份替换配方（replace / reset / 导入，含拖放导入）的次数；启动时从本机恢复不计。
    * 只在内存里，不写进保存的配方与导出的文件。配方面板据此重算列出的步骤 */
   revision: number;
@@ -61,10 +62,11 @@ export const useRecipe = create<RecipeState>((set, get) => {
   /** 整份替换：保存并让 revision 加一 */
   const replaceAll = (recipe: Recipe) => {
     persist(recipe);
-    set({ recipe, revision: get().revision + 1 });
+    set({ recipe, revision: get().revision + 1, importError: null });
   };
   return {
     recipe: loadSaved(),
+    importError: null,
     revision: 0,
     updateModule: (id, patch) => {
       const { recipe } = get();
@@ -83,16 +85,18 @@ export const useRecipe = create<RecipeState>((set, get) => {
 
     importFile: async (path) => {
       const log = useLog.getState();
-      const file = path ?? (await pickRecipeFile());
-      if (!file) return false;
       try {
+        const file = path ?? (await pickRecipeFile());
+        if (!file) return false;
         const loaded = await loadRecipeFile(file);
         replaceAll(normalizeRecipe(loaded.recipe));
         log.add("info", `已导入配方：${fileName(file)}`);
         for (const warning of loaded.warnings) log.add("warn", `配方：${warning}`);
         return true;
       } catch (e) {
-        log.add("error", `导入配方失败：${String(e)}`);
+        const message = `导入配方失败：${String(e)}`;
+        set({ importError: message });
+        log.add("error", message);
         return false;
       }
     },

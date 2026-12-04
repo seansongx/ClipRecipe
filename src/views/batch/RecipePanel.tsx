@@ -39,7 +39,7 @@ import NumberInput from "@/components/NumberInput";
 import OutputPicker from "@/components/OutputPicker";
 import { useShortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { useQueue } from "@/state/queue";
+import { planBatch, useQueue } from "@/state/queue";
 import { moduleSummary, PIPELINE_DEFS, PREVIEW_EXCLUDED } from "@/features/pipeline";
 import { moduleIcon } from "@/features/pipeline/icons";
 import { PIPELINE_MODULES, groupBy, type Feature } from "@/features/registry";
@@ -248,6 +248,8 @@ function RecipeFooter({ outputBox, outputDropTarget }: OutputDropProps) {
   const fissionFolder = useSettings((s) => s.settings.fissionFolder);
   const items = useQueue((s) => s.items);
   const running = useQueue((s) => s.running);
+  const skipDone = useSettings((s) => s.settings.skipDone);
+  const plan = planBatch(running ? [] : items, skipDone);
   const importing = useQueue((s) => s.importing);
   const { start, stop } = useQueue.getState();
   const keys = useShortcutLabels();
@@ -266,9 +268,12 @@ function RecipeFooter({ outputBox, outputDropTarget }: OutputDropProps) {
         </span>
       </div>
       <OutputPicker boxRef={outputBox} dropTarget={outputDropTarget} />
-      {items.length > 0 && (
+      {!running && items.length > 0 && (
         <p className="text-muted-foreground">
-          {items.length} 个视频 → {items.length * fission} 个输出
+          处理 {plan.tasks.length} 个，预计输出 {plan.tasks.length * fission} 个
+          {plan.completed > 0 && ` · 跳过已完成 ${plan.completed} 个`}
+          {plan.unreadable > 0 && ` · 无法读取 ${plan.unreadable} 个`}
+          {plan.simulated > 0 && ` · 模拟任务 ${plan.simulated} 个`}
         </p>
       )}
       {running ? (
@@ -282,7 +287,7 @@ function RecipeFooter({ outputBox, outputDropTarget }: OutputDropProps) {
           <Button
             size="xl"
             onClick={() => void start(useRecipe.getState().recipe)}
-            disabled={!isTauri || items.length === 0 || !!importing}
+            disabled={!isTauri || plan.tasks.length === 0 || !!importing}
             className="w-full"
           >
             <Play /> 开始处理
@@ -387,6 +392,7 @@ export default function RecipePanel({ outputBox, outputDropTarget }: OutputDropP
     // 原先展开的步骤不再列出时收起，免得它以后再出现时自动展开
     if (openId && !next.some((m) => m.id === openId)) setOpenId(null);
   });
+  const importError = useRecipe((s) => s.importError);
   const enabledCount = PIPELINE_MODULES.filter((m) => modules[m.id]?.enabled).length;
   const hidden = PIPELINE_MODULES.filter((m) => !visible.includes(m));
 
@@ -402,6 +408,7 @@ export default function RecipePanel({ outputBox, outputDropTarget }: OutputDropP
   return (
     <aside className="flex w-[380px] shrink-0 flex-col border-l bg-card">
       <RecipeHeader />
+      {importError && <p role="alert" className="px-4 pb-2 text-xs text-destructive">{importError}</p>}
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-0.5 px-2 pb-2">
           <p className="px-2 pb-1.5 text-muted-foreground">已启用 {enabledCount} 个步骤</p>

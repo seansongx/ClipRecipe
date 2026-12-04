@@ -16,14 +16,14 @@
 //!   新音频的时长（`setpts`，重编码视频，码率按框架设置），保留的原声用 `atempo` 同步变速；新音频不循环、不截断。
 //!   变速倍数超出 0.25～4 时不变速，按上面的“时长跟随视频”处理并警告。见 [`crate::pipeline::speed_fit`]。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::ffmpeg::path_arg;
 use crate::fsutil::VIDEO_EXTENSIONS;
-use crate::model::SeededRng;
+use crate::model::{SeededRng, Settings};
 use crate::pipeline::fmt_num;
 use crate::pipeline::speed_fit::{speed_fit, SpeedFit};
 use crate::tools::context::Encoding;
@@ -83,6 +83,48 @@ impl AvMuxParams {
         }
         Ok(())
     }
+}
+
+/// 说明首组配对的成片策略，和执行分支共用 speed_fit 的容差及倍率限制。
+fn duration_hint(video: f64, audio: f64, fit_enabled: bool) -> String {
+    let copy = format!("预计输出 {} 秒，直接复制视频。", fmt_num(video));
+    if !fit_enabled {
+        return copy;
+    }
+    match speed_fit(video, audio) {
+        Ok(Some(_)) => format!(
+            "视频由 {} 秒变速，预计输出 {} 秒。视频重新编码，新音频完整播放，本组不使用循环音频。",
+            fmt_num(video),
+            fmt_num(audio)
+        ),
+        Ok(None) => format!("音视频时长接近，{copy}"),
+        Err(_) => format!("时长倍率超出 0.25～4 的范围，{copy}"),
+    }
+}
+
+pub fn first_pair_hint(
+    ffprobe: &Path,
+    params: &AvMuxParams,
+    folders: &BTreeMap<String, PathBuf>,
+    settings: &Settings,
+    seed: u64,
+) -> Result<String, String> {
+    let items = super::runner::plan_seeded(params, &[], folders, settings, seed)?;
+    let first = items.first().ok_or("没有可用的音视频配对")?;
+    let video = crate::ffmpeg::probe(ffprobe, &first.inputs[0].path)?;
+    let audio = crate::ffmpeg::probe(ffprobe, &first.inputs[1].path)?;
+    if video.video.is_none()
+        || audio.audio.is_empty()
+        || video.duration <= 0.0
+        || audio.duration <= 0.0
+    {
+        return Err("首组文件缺少可用的音视频流或时长".into());
+    }
+    Ok(format!(
+        "首组「{}」：{}",
+        first.label,
+        duration_hint(video.duration, audio.duration, settings.speed_fit)
+    ))
 }
 
 fn stem_key(path: &Path) -> String {
@@ -417,6 +459,23 @@ mod tests {
         assert!(mix.ends_with(
             "[a0][a1]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,apad[aout]"
         ));
+    }
+
+    #[test]
+    fn duration_hints_match_encoding_strategy() {
+        assert_eq!(
+            duration_hint(10.0, 20.0, false),
+            "预计输出 10 秒，直接复制视频。"
+        );
+        let fit = duration_hint(10.0, 20.0, true);
+        assert!(
+            fit.contains("预计输出 20 秒")
+                && fit.contains("重新编码")
+                && fit.contains("不使用循环")
+        );
+        assert!(duration_hint(10.0, 10.0, true).contains("时长接近，预计输出 10 秒，直接复制"));
+        assert!(duration_hint(10.0, 50.0, true)
+            .contains("超出 0.25～4 的范围，预计输出 10 秒，直接复制"));
     }
 
     #[test]

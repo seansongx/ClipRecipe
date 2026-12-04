@@ -55,6 +55,9 @@ interface ToolsState {
   /** 工具箱里当前选中的工具（工作区显示它） */
   openId: string | null;
   run: ToolRun | null;
+  startError: { toolId: string; message: string; folder?: string } | null;
+  /** 首组样例和实际提交共用种子，随机配对在每批结束后重新抽取。 */
+  avMuxSeed: number;
 
   /** 选中这个工具并切到工具箱页（批量处理页的工具菜单用）；不给 scope 时按队列有无选中项决定处理范围 */
   open: (id: string, scope?: VideoScope) => void;
@@ -142,6 +145,8 @@ export const useTools = create<ToolsState>((set, get) => ({
   scope: "all",
   openId: null,
   run: null,
+  startError: null,
+  avMuxSeed: Math.floor(Math.random() * 2 ** 32),
 
   open: (id, scope) => {
     const fallback = useQueue.getState().selected.size > 0 ? "selected" : "all";
@@ -166,7 +171,8 @@ export const useTools = create<ToolsState>((set, get) => ({
   },
   setFolder: (id, key, path) => {
     const folders = { ...get().folders, [id]: { ...(get().folders[id] ?? {}), [key]: path } };
-    set({ folders });
+    const error = get().startError;
+    set({ folders, ...(error?.toolId === id && error.folder === key && path.trim() ? { startError: null } : {}) });
     persist(get());
   },
   setScope: (scope) => set({ scope }),
@@ -174,44 +180,54 @@ export const useTools = create<ToolsState>((set, get) => ({
   start: async () => {
     const openId = get().openId;
     if (!openId || get().run?.running) return;
-    if (!(await requireFfmpeg("运行工具"))) return;
     const log = useLog.getState();
     const name = toolName(openId);
+    const report = (level: "error" | "warn", message: string, folder?: string) => {
+      log.add(level, `${name}：${message}`);
+      set({ startError: { toolId: openId, message, folder } });
+    };
     let def = getToolDef(openId);
     if (!def) {
       // 工作区在定义加载完成前不会启用“开始”；这里只是兜底
       try {
         def = await loadToolDef(openId);
       } catch (e) {
-        log.add("error", `${name}：无法加载工具——${String(e)}`);
+        report("error", `无法加载工具：${String(e)}`);
         return;
       }
       if (get().run?.running || get().openId !== openId) return;
     }
-    const { params, folders, scope } = get();
     if (!def || !isToolReady(openId)) {
-      log.add("warn", `${name}：该工具尚未实现`);
+      report("warn", "该工具尚未实现");
       return;
     }
+    const { params, folders, scope } = get();
     const { items, selected } = useQueue.getState();
     const videos = def.inputs.videos ? videosInScope(items, selected, scope) : [];
     if (def.inputs.videos && def.inputs.folders.length === 0 && videos.length === 0) {
-      log.add("warn", `${name}：${scope === "selected" ? "没有选中的视频" : "队列为空"}`);
+      report("warn", scope === "selected" ? "请在批量处理队列选中可读取的视频，或改用全部视频" : "请在批量处理队列添加可读取的视频");
       return;
     }
     const chosen = folders[openId] ?? {};
     const missing = def.inputs.folders.find((slot) => !chosen[slot.key]?.trim());
     if (missing) {
-      log.add("warn", `${name}：请选择${missing.label}`);
+      report("warn", `请选择${missing.label}`, missing.key);
       return;
     }
+    if (!(await requireFfmpeg("运行工具"))) {
+      report("error", "FFmpeg 尚未就绪，请在设置的运行环境中检查后重试");
+      return;
+    }
+    if (get().openId !== openId || get().run?.running) return;
+    const previousRun = get().run;
     const { settings } = useSettings.getState();
     const entries = useLog.getState().entries;
     const logFrom = entries[entries.length - 1]?.id ?? 0;
-    set({ run: { toolId: openId, items: [], running: true, logFrom, summary: null } });
+    set({ startError: null, run: { toolId: openId, items: [], running: true, logFrom, summary: null } });
     try {
       const response = await startTool({
         tool: openId,
+        ...(openId === "tool.av-mux" ? { seed: get().avMuxSeed } : {}),
         params: params[openId] ?? toolDefaults(openId),
         videos,
         folders: chosen,
@@ -241,8 +257,8 @@ export const useTools = create<ToolsState>((set, get) => ({
         },
       });
     } catch (e) {
-      log.add("error", `${name}：无法开始——${String(e)}`);
-      set({ run: null });
+      report("error", `无法开始：${String(e)}`);
+      set({ run: previousRun });
     }
   },
 
@@ -318,6 +334,7 @@ export const useTools = create<ToolsState>((set, get) => ({
       case "runFinished":
         if (!run) return;
         set({
+          ...(run.toolId === "tool.av-mux" ? { avMuxSeed: Math.floor(Math.random() * 2 ** 32) } : {}),
           run: {
             ...run,
             running: false,

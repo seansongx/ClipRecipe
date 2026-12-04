@@ -12,6 +12,8 @@ use cliprecipe_lib::ffmpeg::{self, EncoderCaps, FfmpegPaths};
 use cliprecipe_lib::jobs::{self, JobEvent, RunConfig, RunSummary, TaskSpec, TaskState};
 use cliprecipe_lib::model::{AssetSource, PickOrder, Range, Recipe, Settings};
 use cliprecipe_lib::pipeline::modules::BgmParams;
+use cliprecipe_lib::pipeline::PreviewOutput;
+use cliprecipe_lib::preview::{render_preview, PreviewDir, PreviewSpec};
 use common::*;
 
 const MUSIC_HZ: u32 = 1000;
@@ -165,6 +167,82 @@ fn clip(seconds: f64, audio: bool) -> Clip {
         seconds,
         audio,
         ..Clip::default()
+    }
+}
+
+#[test]
+fn audition_matches_exported_mix() {
+    let paths = ffmpeg_paths();
+    let dir = TempDir::new("bgm-audition");
+    let music = dir.join("music/tone.m4a");
+    make_music(&paths, &music, MUSIC_HZ, 1.0);
+    let preview_dir = PreviewDir::under(dir.path(), 1);
+    for (seconds, audio) in [(7.0, true), (4.0, false)] {
+        let input = dir.join("src/clip.mp4");
+        make_clip(&paths, &input, &clip(seconds, audio));
+        let mut levels = Vec::new();
+        for volume in [100.0, 25.0] {
+            let mut recipe = Recipe::disabled();
+            recipe.modules.bgm = BgmParams {
+                source: file(&music),
+                music_volume: Range::fixed(volume),
+                original_volume: Range::fixed(50.0),
+                delay: Range::fixed(2.0),
+                fade_in: 0.5,
+                fade_out: 1.0,
+                ..BgmParams::default()
+            };
+            let export = run_bgm(&paths, &dir, &input, recipe.modules.bgm.clone());
+            let mut spec = PreviewSpec {
+                path: input.to_string_lossy().into_owned(),
+                info: None,
+                recipe,
+                settings: Settings::default(),
+                only_module: Some("pipe.bgm".into()),
+                output: PreviewOutput::Clip {
+                    start: 0.0,
+                    duration: 5.0,
+                },
+                seed: Some(7),
+                number: 1,
+                max_height: 120,
+                subtitle: None,
+            };
+            let render = |s: &PreviewSpec| {
+                render_preview(&paths, s, &preview_dir, &ffmpeg::CancelToken::new(), |_| {})
+            };
+            let sample = render(&spec).unwrap();
+            assert_eq!(sample.modules, ["pipe.bgm"]);
+            let sample = Path::new(&sample.path);
+            assert_single_audio_and_duration(&paths, sample, seconds.min(5.0));
+            let before = mean_volume(&paths, sample, MUSIC_HZ, Some((1.5, 0.45)));
+            assert!(before < SILENT_DB, "音乐提前进入：{before} dB");
+            let level = mean_volume(&paths, sample, MUSIC_HZ, Some((2.6, 0.3)));
+            levels.push(level);
+            assert!(
+                level > -45.0 && level > before + 12.0,
+                "延迟后没有音乐：{level} dB"
+            );
+            for (hz, start) in [
+                (ORIGINAL_HZ, 0.6),
+                (MUSIC_HZ, 2.05),
+                (MUSIC_HZ, 2.6),
+                (MUSIC_HZ, seconds.min(5.0) - 0.4),
+            ] {
+                let window = Some((start, 0.25));
+                let preview_db = mean_volume(&paths, sample, hz, window);
+                let export_db = mean_volume(&paths, &export, hz, window);
+                assert!(
+                    (preview_db - export_db).abs() < 1.0,
+                    "{hz} Hz @ {start}s：试听 {preview_db} dB，导出 {export_db} dB"
+                );
+            }
+            preview_dir.release(sample).unwrap();
+            spec.recipe.modules.bgm.source = file(&dir.join("missing.m4a"));
+            assert!(render(&spec).unwrap_err().to_string().contains("不存在"));
+        }
+        // 振幅降为 1/4，音量约降低 12 dB。
+        assert!((levels[0] - levels[1] - 12.0).abs() < 1.0, "{levels:?}");
     }
 }
 

@@ -52,9 +52,9 @@ import { useRecipe } from "@/state/recipe";
 import { getSelectedVideo, useSelectedVideo } from "@/state/selection";
 import { useSettings } from "@/state/settings";
 
-/** 该模块能否单独预览：有表单（已实现）且不在预览排除列表中。 */
+/** 背景音支持独立试听，其余模块按画面预览能力显示入口。 */
 function canPreview(id: string): boolean {
-  return !!PIPELINE_DEFS[id]?.Form && !PREVIEW_EXCLUDED.includes(id);
+  return !!PIPELINE_DEFS[id]?.Form && (id === "pipe.bgm" || !PREVIEW_EXCLUDED.includes(id));
 }
 
 /**
@@ -104,7 +104,7 @@ function ModulePreviewButton({ id }: { id: string }) {
           onClick={() => usePreview.getState().previewPipeline(id)}
           disabled={!isTauri || !video}
         >
-          <Eye /> 预览此步骤
+          {id === "pipe.bgm" ? "试听 5 秒" : <><Eye /> 预览此步骤</>}
         </Button>
       </Hint>
       {video && <span className="min-w-0 truncate text-muted-foreground">{video.item.name}</span>}

@@ -103,9 +103,11 @@ export const usePreview = create<PreviewState>((set, get) => {
               recipe: useRecipe.getState().recipe,
               settings: useSettings.getState().settings,
               onlyModule: mode.moduleId,
-              output: { kind: "clip", start, duration },
+              output: mode.moduleId === "pipe.bgm"
+                ? { kind: "clip", start: 0, duration: DEFAULT_PREVIEW_SECONDS }
+                : { kind: "clip", start, duration },
               number,
-              subtitle: item.subtitle,
+              subtitle: mode.moduleId === "pipe.bgm" ? null : item.subtitle,
             });
       if (current !== generation || !get().open) {
         releasePreviewFile(result.path);

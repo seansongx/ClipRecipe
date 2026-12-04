@@ -162,7 +162,7 @@ pub fn preview_recipe(recipe: &Recipe, only_module: Option<&str>) -> Result<Reci
             if !MODULE_IDS.contains(&id) {
                 return Err(format!("未知模块：{id}"));
             }
-            if PREVIEW_EXCLUDED.contains(&id) {
+            if PREVIEW_EXCLUDED.contains(&id) && id != "pipe.bgm" {
                 return Err("该模块不支持预览".into());
             }
             for other in MODULE_IDS {

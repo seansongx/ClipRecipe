@@ -6,6 +6,7 @@ import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import Hint from "@/components/Hint";
+import PreviewExclusions from "@/components/PreviewExclusions";
 import { useVideoFrame } from "@/components/useVideoFrame";
 import { isTauri } from "@/lib/backend";
 import { formatFps } from "@/lib/format";
@@ -182,7 +183,7 @@ export default function PreviewStage() {
               !isTauri
                 ? "预览需要在桌面应用中使用"
                 : item
-                  ? `用当前配方预览「${item.name}」（变速、背景音、加头尾、帧率、码率除外）`
+                  ? `用当前配方预览「${item.name}」`
                   : "先在队列中添加视频"
             }
             disabledTrigger
@@ -249,14 +250,10 @@ export default function PreviewStage() {
               参与预览：{result.modules.length > 0 ? result.modules.map(stepName).join("、") : "无"}
             </span>
           ) : null}
-          {/* 这句整体换行；一行确实放不下时只在“加头尾、”之后折断，不会把最后一两个字单独挤到下一行 */}
-          <span>
-            <span className="whitespace-nowrap">变速、背景音、加头尾、</span>
-            <span className="whitespace-nowrap">帧率、码率不参与预览</span>
-          </span>
           {watermark ? <span>可在画面上拖动水印调整位置</span> : null}
           {running ? <span>批量处理中，自动刷新已暂停</span> : null}
         </p>
+        <PreviewExclusions disabled={!usable} />
         {view === "effect" &&
           result?.warnings.map((w, i) => (
             <p key={i} className="text-warning select-text">

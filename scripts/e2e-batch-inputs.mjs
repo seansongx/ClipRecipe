@@ -67,6 +67,50 @@ export async function checkRecipeImport(page, ui, dir) {
   await page.evaluate(async () => (await import("/src/state/recipe.ts")).useRecipe.getState().reset());
 }
 
+export async function checkBgmAudition(page, ui, dir, media, ffmpeg) {
+  await ui.nav(page, "batch", "视频队列");
+  await ui.clearQueue(page);
+  await ui.dropOnQueue(page, [media.a]);
+  await ui.waitRows(page, "导入试听视频", (rows) => rows.length === 1);
+  const music = path.join(dir, "audition.wav");
+  execFileSync(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=1000:duration=1", music], { windowsHide: true });
+  const previous = await page.evaluate(async (path) => {
+    const recipe = (await import("/src/state/recipe.ts")).useRecipe.getState();
+    const settings = (await import("/src/state/settings.ts")).useSettings.getState();
+    const before = { recipe: recipe.recipe, mute: settings.settings.mutePreview };
+    recipe.replace({ modules: { "pipe.fps": { enabled: false }, "pipe.bgm": { enabled: true, source: { mode: "file", path } } } });
+    settings.update({ mutePreview: true });
+    return before;
+  }, music);
+  try {
+    await page.waitFor("只提示当前启用的背景音", () => document.querySelector("[aria-label=效果预览]")?.innerText.includes("背景音未参与画面预览"));
+    await page.click({ selector: "button", text: "试听背景音" });
+    const mutedPlayer = () => page.waitFor("试听播放器加载混音并保持默认静音", () => {
+      const audio = document.querySelector("[role=dialog] audio");
+      return audio?.muted && audio.readyState >= 2 && audio.duration > 0 && audio.duration <= 5.1;
+    });
+    await mutedPlayer();
+    await page.click({ selector: "[role=dialog] button", text: "仅本次取消静音" });
+    await page.waitFor("仅本次开启声音并播放", () => {
+      const audio = document.querySelector("[role=dialog] audio");
+      return audio && !audio.muted && !audio.paused && audio.currentTime > 0;
+    });
+    await ui.closeDialog(page);
+    await ui.expandModule(page, "背景音");
+    await page.click({ selector: "aside button", text: "试听 5 秒" });
+    await mutedPlayer();
+    await ui.closeDialog(page);
+    await ui.setSwitch(page, "背景音", false);
+    await page.waitFor("停用后移除提示和试听入口", () => !document.querySelector("[aria-label=效果预览]")?.innerText.includes("未参与画面预览"));
+  } finally {
+    await page.evaluate(async ({ recipe, mute }) => {
+      (await import("/src/state/preview.ts")).usePreview.getState().close();
+      (await import("/src/state/recipe.ts")).useRecipe.getState().replace(recipe);
+      (await import("/src/state/settings.ts")).useSettings.getState().update({ mutePreview: mute });
+    }, previous);
+  }
+}
+
 export async function checkBatchCounts(page, ui, dir, media) {
   await ui.nav(page, "batch", "视频队列");
   await ui.clearQueue(page);

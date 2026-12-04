@@ -7,8 +7,10 @@ import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { formatDuration } from "@/lib/format";
 import { moduleName, stepName, usePreview } from "@/state/preview";
+import { useRecipe } from "@/state/recipe";
 import { useSettings } from "@/state/settings";
 import NumberInput from "./NumberInput";
+import PreviewExclusions from "./PreviewExclusions";
 
 /** 预览窗口：显示预览片段或播放源视频。由 state/preview.ts 控制，在 App 中挂载一次。 */
 export default function PreviewModal() {
@@ -24,11 +26,13 @@ export default function PreviewModal() {
 function PreviewDialog() {
   const { mode, item, status, percent, url, result, error, start, duration } = usePreview();
   const mutePreview = useSettings((s) => s.settings.mutePreview);
+  const fission = useRecipe((s) => s.recipe.fission);
   const { setWindow, rerender } = usePreview.getState();
   // 生成的预览（流水线或工具）；否则是直接播放源视频
   const pipeline = mode.kind !== "source";
+  const audition = mode.kind === "pipeline" && mode.moduleId === "pipe.bgm";
   const name = mode.kind === "tool" ? stepName(mode.toolId) : mode.kind === "pipeline" ? moduleName(mode.moduleId) : "";
-  const title = pipeline ? `预览 · ${name}${item ? ` · ${item.name}` : ""}` : `播放 · ${item?.name ?? ""}`;
+  const title = `${audition ? "背景音试听" : pipeline ? `预览 · ${name}` : "播放"}${item ? ` · ${item.name}` : ""}`;
 
   return (
     <DialogContent
@@ -38,10 +42,12 @@ function PreviewDialog() {
       <DialogHeader>
         <DialogTitle className="truncate">{title}</DialogTitle>
       </DialogHeader>
-      <div className="grid min-h-[320px] place-items-center overflow-hidden rounded-lg bg-media">
-        {status === "ready" && url && (
+      <div className={`grid ${audition ? "min-h-28" : "min-h-[320px]"} place-items-center overflow-hidden rounded-lg bg-media`}>
+        {status === "ready" && url && (audition ? (
+          <AuditionPlayer key={url} url={url} initiallyMuted={mutePreview} />
+        ) : (
           <video key={url} src={url} controls autoPlay loop={pipeline} muted={mutePreview} className="max-h-[65vh] w-full" />
-        )}
+        ))}
         {status === "rendering" && (
           <div className="w-64 text-center text-sm text-media-foreground/80">
             <Spinner className="mx-auto mb-3 size-7" aria-label="加载中" />
@@ -59,11 +65,14 @@ function PreviewDialog() {
       {pipeline && result && status === "ready" && (
         <div className="space-y-1 text-xs text-muted-foreground select-text">
           <p>
-            {result.width}×{result.height} · {formatDuration(result.duration)} · 参与预览的步骤：
+            {!audition && `${result.width}×${result.height} · `}{formatDuration(result.duration)} · 参与预览的步骤：
             {result.modules.length > 0 ? result.modules.map(stepName).join("、") : "无（仅缩小画面）"}
           </p>
           {mode.kind === "pipeline" && mode.moduleId === null && (
-            <p>变速、背景音、加头尾、帧率、码率不参与预览；裂变时每次的随机取值不同，可点“换一组随机值”。</p>
+            <>
+              <PreviewExclusions />
+              {fission > 1 && <p>裂变时可点“换一组随机值”查看另一种效果。</p>}
+            </>
           )}
           {result.warnings.map((w) => (
             <p key={w} className="text-warning">
@@ -73,7 +82,7 @@ function PreviewDialog() {
           {mode.kind === "tool" && <p>工具预览处理的是这一小段（低清）：按时间点填写的参数以片段的时间为准。</p>}
         </div>
       )}
-      {pipeline && (
+      {pipeline && !audition && (
         <DialogFooter className="sm:justify-start">
           <PreviewControls
             start={start}
@@ -85,6 +94,19 @@ function PreviewDialog() {
         </DialogFooter>
       )}
     </DialogContent>
+  );
+}
+
+function AuditionPlayer({ url, initiallyMuted }: { url: string; initiallyMuted: boolean }) {
+  const [muted, setMuted] = useState(initiallyMuted);
+  return (
+    <div className="flex w-full flex-col items-center gap-2 p-3">
+      <audio src={url} aria-label="背景音混音试听" controls autoPlay loop muted={muted}
+        onVolumeChange={(e) => setMuted(e.currentTarget.muted)} />
+      {muted && (
+        <Button variant="secondary" size="sm" onClick={() => setMuted(false)}>仅本次取消静音</Button>
+      )}
+    </div>
   );
 }
 

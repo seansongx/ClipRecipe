@@ -42,11 +42,12 @@ export const useShutdown = create<ShutdownState>((set) => ({
   },
 }));
 
-/** 结束后要打开的文件夹：设置了输出目录时为它，否则为第一个输出所在的文件夹。 */
+/** 完成后移回源位置时打开实际成品所在目录。 */
 export function folderToOpen(settings: Settings, outputs: string[]): string | null {
   const dir = settings.outputDir.trim();
-  if (dir) return dir;
   const first = outputs[0];
+  if (settings.moveBack && first) return dirName(first) || dir || null;
+  if (dir) return dir;
   return first ? dirName(first) || null : null;
 }
 

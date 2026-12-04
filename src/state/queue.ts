@@ -89,6 +89,14 @@ export interface RunStats {
   cancelled: number;
 }
 
+export interface BatchResult {
+  id: string;
+  path: string;
+  state: TaskState | "skipped";
+  reason: string | null;
+  outputs: string[];
+}
+
 interface QueueState {
   previewTime: BatchTime | null;
   items: QueueItem[];
@@ -98,6 +106,7 @@ interface QueueState {
   running: boolean;
   stopRequested: boolean;
   lastRun: RunStats | null;
+  results: BatchResult[];
   /** 本次运行已完成的输出（“完成后打开输出文件夹”用；完成后移除的任务也算在内） */
   runOutputs: string[];
   /** 本次（或上一次）运行包含的任务（状态栏、任务栏的总进度） */
@@ -131,7 +140,7 @@ interface QueueState {
   sortBy: (key: SortKey, descending: boolean) => void;
 
   /** 按给定配方处理队列（配方由调用方传入，见文件开头的分层说明）。 */
-  start: (recipe: Recipe) => Promise<void>;
+  start: (recipe: Recipe, scope?: "failed") => Promise<void>;
   stop: () => Promise<void>;
   cancel: (id: string) => Promise<void>;
   applyEvent: (event: JobEvent) => void;
@@ -154,6 +163,7 @@ export const useQueue = create<QueueState>((set, get) => ({
   running: false,
   stopRequested: false,
   lastRun: null,
+  results: [],
   runOutputs: [],
   runIds: [],
   anchor: null,
@@ -350,7 +360,7 @@ export const useQueue = create<QueueState>((set, get) => ({
     set({ items });
   },
 
-  start: async (recipe) => {
+  start: async (recipe, scope) => {
     if (get().running) return;
     if (!(await requireFfmpeg("开始处理"))) return;
     const { items, running } = get();
@@ -358,18 +368,30 @@ export const useQueue = create<QueueState>((set, get) => ({
     const log = useLog.getState();
     const { settings } = useSettings.getState();
 
-    const { tasks } = planBatch(items, settings.skipDone);
+    const plan = planBatch(items, settings.skipDone);
+    const previous = get();
+    const failed = new Set(previous.results.filter((r) => r.state === "failed").map((r) => r.id));
+    const tasks = scope === "failed" ? plan.tasks.filter((t) => failed.has(t.id)) : plan.tasks;
     if (tasks.length === 0) {
       log.add("warn", items.length === 0 ? "队列为空" : "当前队列没有可处理的视频，请查看开始按钮上方的跳过原因");
       return;
     }
     const ids = new Set(tasks.map((t) => t.id));
+    const previousItems = new Map(items.filter((i) => ids.has(i.id)).map((i) => [i.id, i]));
+    const skipped = new Map(plan.skipped.map((i) => [i.id, i.reason]));
+    const results: BatchResult[] = scope === "failed"
+      ? previous.results.map((r) => ids.has(r.id) ? { ...r, state: "waiting", reason: null } : r)
+      : items.map((i) => ({
+          id: i.id, path: i.path, state: ids.has(i.id) ? "waiting" : "skipped",
+          reason: skipped.get(i.id) ?? null, outputs: [],
+        }));
     const startedAt = get().previewTime ?? batchTime();
     set({
       running: true,
       previewTime: null,
       stopRequested: false,
       lastRun: null,
+      results,
       runOutputs: [],
       runIds: [...ids],
       items: items.map((item) =>
@@ -402,7 +424,16 @@ export const useQueue = create<QueueState>((set, get) => ({
       log.add("error", `无法开始处理：${String(e)}`);
       set({
         running: false,
-        items: get().items.map((item) => (ids.has(item.id) ? { ...item, state: "idle" } : item)),
+        results: previous.results,
+        lastRun: previous.lastRun,
+        runOutputs: previous.runOutputs,
+        runIds: previous.runIds,
+        items: get().items.map((item) => {
+          const before = previousItems.get(item.id);
+          if (!before) return item;
+          return { ...item, state: before.state, percent: before.percent, speed: before.speed,
+            output: before.output, outputs: before.outputs, round: before.round, rounds: before.rounds, error: before.error };
+        }),
       });
     } finally {
       startingJobs = null;
@@ -456,13 +487,17 @@ export const useQueue = create<QueueState>((set, get) => ({
           patch.output = event.output;
         }
         if (event.state === "done" || event.state === "failed" || event.state === "cancelled") {
-          patch.outputs = event.outputs ?? [];
+          patch.outputs = event.outputs?.length ? event.outputs : event.output ? [event.output] : [];
+          const outputs = patch.outputs;
+          set({ results: get().results.map((r) => r.id === event.taskId ? {
+            ...r, state: event.state, reason: event.error ?? null, outputs: [...new Set([...r.outputs, ...outputs])],
+          } : r) });
         }
         if (event.state === "failed") patch.error = event.error;
         if (event.state === "running") patch.percent = 0;
         let items = patchItem(get().items, event.taskId, patch);
         if (event.state === "done") {
-          set({ runOutputs: [...get().runOutputs, ...(event.outputs ?? [])] });
+          set({ runOutputs: [...get().runOutputs, ...(patch.outputs ?? [])] });
           // set.remove-task：完成后从队列移除
           if (useSettings.getState().settings.removeFinished) {
             items = items.filter((item) => item.id !== event.taskId);

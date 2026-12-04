@@ -7,6 +7,7 @@
 //   npm run e2e -- --mode dev       # 开发形态（`tauri dev`：vite + 调试程序），跑基础场景
 //   npm run e2e -- --mode both
 //   npm run e2e:debug-panel         # 开发形态下只跑调试面板的场景（--mode dev --debug-panel；面板只在开发环境存在）
+//   npm run e2e:debug-panel -- --verify-explorer  # 另外点击“定位”，核对 Windows 资源管理器的实际选中项
 //   npm run e2e -- --no-build       # 生产形态不重新构建，直接用 src-tauri/target/debug/cliprecipe.exe
 //   npm run e2e -- --keep           # 保留临时目录（素材、输出、隔离的配置）便于排查
 //   npm run e2e -- --skip "审计|ffmpeg"  # 调试用：名称匹配该正则的场景记为跳过（"ffmpeg" 跳过整组 [ffmpeg] 场景）；
@@ -33,7 +34,7 @@ import path from "node:path";
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { Cdp, Page, sleep, waitForPage } from "./e2e-cdp.mjs";
 import { checkQueueControls } from "./e2e-queue-controls.mjs";
-import { checkRecipeImport, checkBatchCounts, checkMuxInputs } from "./e2e-batch-inputs.mjs";
+import { checkRecipeImport, checkBatchCounts, checkMuxInputs, checkBatchResults } from "./e2e-batch-inputs.mjs";
 import { startFakeFfmpegServer } from "./e2e-ffmpeg-server.mjs";
 import {
   DEBUG_EXE,
@@ -2081,6 +2082,7 @@ async function debugPanelScenarios(s, media) {
   fs.mkdirSync(inputsDir, { recursive: true });
   await scenario(s, "配方导入拒绝无关 JSON", () => checkRecipeImport(s.page, ui, inputsDir), { ipc: ["load_recipe_file"] });
   await scenario(s, "开始前预估与实际输出一致", () => checkBatchCounts(s.page, ui, inputsDir, media));
+  await scenario(s, "批次结果定位成品与重试失败项", () => checkBatchResults(s.page, ui, inputsDir, media), { ipc: ["reveal_output"] });
   await scenario(s, "音视频合成启动反馈与首组时长", () => checkMuxInputs(s.page, ui, inputsDir, ffmpegPaths().ffmpeg), { ipc: ["av_mux_hint", "start_tool"] });
 
   await scenario(s, "确认永久删除、取消选中的等待项与筛选内全选", () => checkQueueControls(s.page));

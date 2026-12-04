@@ -101,6 +101,21 @@ pub async fn open_folder(path: String) -> Result<(), String> {
     .await?
 }
 
+/// 在文件管理器中选中已生成的文件或目录。
+#[tauri::command]
+pub async fn reveal_output(path: PathBuf) -> Result<(), String> {
+    blocking(move || {
+        if !path.exists() {
+            return Err(format!(
+                "找不到输出，文件可能已移动或删除：{}",
+                path.display()
+            ));
+        }
+        tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| format!("无法定位输出：{e}"))
+    })
+    .await?
+}
+
 /// 打开数据目录（配置、日志）。
 #[tauri::command]
 pub async fn open_data_dir(app: AppHandle) -> Result<(), String> {

@@ -25,6 +25,7 @@ import { useSettings } from "@/state/settings";
 import { QueueToolsMenu } from "../tools/ToolMenus";
 import QueueList, { matchesFilter, type StatusFilter } from "./QueueList";
 import { requestRemove } from "./RemoveConfirm";
+import BatchResults from "./BatchResults";
 import type { DropHover } from "./useWindowDrop";
 
 const SORT_OPTIONS: { value: string; label: string; key: SortKey; descending: boolean }[] = [
@@ -215,6 +216,7 @@ export default function QueuePanel({ hover }: { hover: DropHover }) {
         )}
       </div>
       <SelectionBar />
+      <BatchResults />
     </section>
   );
 }

@@ -25,7 +25,7 @@ import { TOOLS, type Feature } from "@/features/registry";
 import { toolDefaults, useToolDef } from "@/features/tools";
 import type { ToolDef } from "@/features/tools/types";
 import { isTauri, type Range } from "@/lib/backend";
-import { dirName, fileName } from "@/lib/format";
+import OutputFiles from "@/components/OutputFiles";
 import { cn } from "@/lib/utils";
 import type { LogEntry } from "@/state/log";
 import { useQueue } from "@/state/queue";
@@ -138,16 +138,7 @@ function ItemRow({ item, active }: { item: ToolRunItem; active: boolean }) {
         {item.state === "failed" && item.error && (
           <FailureNote name={item.label} error={item.error} taskId={item.id} />
         )}
-        {item.state === "done" && item.outputs.length > 0 && (
-          <Hint label={item.outputs.join("\n")} side="bottom" align="start">
-            <p className="mt-1 truncate text-xs text-muted-foreground select-text">
-              →{" "}
-              {item.outputs.length === 1
-                ? item.outputs[0]
-                : `${dirName(item.outputs[0] ?? "")}（${item.outputs.map(fileName).join("、")}）`}
-            </p>
-          </Hint>
-        )}
+        {item.outputs.length > 0 && <OutputFiles paths={item.outputs} />}
       </div>
       <span className={cn("shrink-0 text-xs tabular-nums", TOOL_STATE_TONE[item.state])}>{toolItemStatus(item)}</span>
       {active && running && (

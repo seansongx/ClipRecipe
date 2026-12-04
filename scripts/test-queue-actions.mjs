@@ -11,9 +11,13 @@ test("队列操作", async (t) => {
   let acknowledgeCancel = true;
   let rejectShutdownCancel = false;
   let acceptStart;
+  let startError;
   mockIPC((command, args) => {
     calls.push({ command, args });
-    if (command === "start_jobs") return new Promise((resolve) => { acceptStart = resolve; });
+    if (command === "start_jobs") {
+      if (startError) throw new Error(startError);
+      return new Promise((resolve) => { acceptStart = resolve; });
+    }
     if (command === "cancel_task") return acknowledgeCancel;
     if (command === "cancel_shutdown" && rejectShutdownCancel) throw new Error("取消请求失败");
   }, { shouldMockEvents: true });
@@ -24,7 +28,7 @@ test("队列操作", async (t) => {
   });
   const { useSettings } = await server.ssrLoadModule("/src/state/settings.ts");
   const { useQueue } = await server.ssrLoadModule("/src/state/queue.ts");
-  const { handleRunFinished, useShutdown } = await server.ssrLoadModule("/src/state/finish.ts");
+  const { handleRunFinished, useShutdown, folderToOpen } = await server.ssrLoadModule("/src/state/finish.ts");
   const { DEFAULT_SETTINGS } = await server.ssrLoadModule("/src/lib/backend.ts");
   const settings = { ...DEFAULT_SETTINGS, sound: false, openOutput: false };
 
@@ -50,6 +54,45 @@ test("队列操作", async (t) => {
     queue().applyEvent({ type: "taskState", taskId: id, state: "cancelled", outputs: [] });
     assert.equal(queue().items[0].state, "cancelled");
     assert.deepEqual(queue().items[0].outputs, []);
+  });
+
+  await t.test("批次结果保留最终路径，重试仅提交失败项，启动被拒时保留结果", async () => {
+    const queue = () => useQueue.getState();
+    useQueue.setState({ running: false, items: [], results: [] });
+    useSettings.setState({ settings: { ...settings, removeFinished: true, skipDone: false } });
+    const paths = ["good.mp4", "failed.mp4", "cancel.mp4", "bad.mp4"];
+    queue().addImported({ items: paths.map((path, i) => ({ path, info: null, error: i === 3 ? "损坏" : null })), skipped: 0, errors: [] });
+    const [good, failed, cancelled] = queue().items.map((row) => row.id);
+    const recipe = { modules: {}, fission: 2 };
+    const submit = async (scope) => {
+      const pending = queue().start(recipe, scope);
+      await new Promise((resolve) => setImmediate(resolve));
+      const request = calls.filter((c) => c.command === "start_jobs").at(-1).args.request;
+      acceptStart({ seed: 1 });
+      await pending;
+      return request.tasks.map((task) => task.id);
+    };
+    assert.deepEqual(await submit(), [good, failed, cancelled]);
+    const terminal = (taskId, state, outputs, error = null) => queue().applyEvent({ type: "taskState", taskId, state, outputs, error });
+    terminal(good, "done", ["src/one.mp4", "src/two.mp4"]);
+    terminal(failed, "failed", ["out/partial.mp4"], "编码失败");
+    terminal(cancelled, "cancelled", []);
+    queue().applyEvent({ type: "runFinished", done: 1, failed: 1, cancelled: 1 });
+    assert.deepEqual(queue().results.map((r) => r.state), ["done", "failed", "cancelled", "skipped"]);
+    assert.equal(queue().items.some((i) => i.id === good), false);
+    assert.equal(folderToOpen({ ...settings, moveBack: true, outputDir: "out" }, queue().runOutputs), "src");
+    const previous = queue().results;
+    startError = "无法启动";
+    await queue().start(recipe, "failed");
+    startError = null;
+    assert.deepEqual(queue().results, previous);
+    assert.equal(queue().items.find((i) => i.id === failed).state, "failed");
+    assert.deepEqual(await submit("failed"), [failed]);
+    terminal(failed, "done", ["src/recovered.mp4"]);
+    queue().applyEvent({ type: "runFinished", done: 1, failed: 0, cancelled: 0 });
+    assert.deepEqual(queue().results.map((r) => r.state), ["done", "done", "cancelled", "skipped"]);
+    assert.deepEqual(queue().results[1].outputs, ["out/partial.mp4", "src/recovered.mp4"]);
+    assert.deepEqual(queue().results[0].outputs, ["src/one.mp4", "src/two.mp4"]);
   });
 
   await t.test("仅自然结束且全部成功时关机或退出；每次都清除预约", async () => {

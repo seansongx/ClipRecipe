@@ -719,6 +719,7 @@ export const closePromptShown = () => call<void>("close_prompt_shown");
 export const closePromptDismissed = () => call<void>("close_prompt_dismissed");
 /** 打开文件夹（传入文件时打开其所在文件夹）。 */
 export const openFolder = (path: string) => call<void>("open_folder", { path });
+export const revealOutput = (path: string) => call<void>("reveal_output", { path });
 export const openDataDir = () => call<void>("open_data_dir");
 /** 打开本项目的 GitHub 页面（默认仓库首页）。 */
 export const openProjectPage = (url?: string) => call<void>("open_project_page", { url: url ?? null });

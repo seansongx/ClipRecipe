@@ -3,6 +3,41 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 
+// --verify-explorer 才会打开真实资源管理器。只核对本轮临时目录，只关闭本次新开的测试窗口。
+async function verifyExplorerSelection(page, within, expected) {
+  if (!process.argv.includes("--verify-explorer")) return;
+  assert.ok(fs.statSync(expected).size > 0);
+  const shell = (script) => execFileSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-STA", "-Command",
+    "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n" + script,
+  ], { encoding: "utf8", windowsHide: true, timeout: 25000, env: { ...process.env, CLIPRECIPE_E2E_EXPECTED: expected } }).trim();
+  const init = "$shell = New-Object -ComObject Shell.Application";
+  const previous = shell(init + "\n@($shell.Windows() | ForEach-Object { [string]$_.HWND }) -join ','");
+  await page.click({ selector: "button", within, label: `定位 ${expected}` });
+  const selected = shell(`${init}
+    $existing = @('${previous.replace(/[^0-9,]/g, "")}' -split ',')
+    $file = $env:CLIPRECIPE_E2E_EXPECTED
+    $dir = [IO.Path]::GetDirectoryName($file)
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+      foreach ($window in $shell.Windows()) {
+        if ($window.Document.Folder.Self.Path -ne $dir) { continue }
+        $items = $window.Document.SelectedItems()
+        if ($items.Count -eq 1 -and $items.Item(0).Path -eq $file) {
+          $items.Item(0).Path
+          # 已有窗口可能含用户的其他标签页，保留它。
+          if ($existing -notcontains [string]$window.HWND) { $window.Quit() }
+          exit 0
+        }
+      }
+      Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Explorer did not select the expected output: $file"
+  `);
+  assert.equal(path.normalize(selected).toLowerCase(), path.normalize(expected).toLowerCase());
+  console.log(`Explorer selected: ${selected}`);
+}
+
 export async function checkRecipeImport(page, ui, dir) {
   const file = path.join(dir, "ordinary.json");
   await ui.nav(page, "batch", "视频队列");
@@ -113,6 +148,7 @@ export async function checkMuxInputs(page, ui, dir, ffmpeg) {
   await ui.setOutputDir(page, path.join(dir, "mux-out"), "[data-tool-workspace]");
   await run();
   await page.waitFor("修正后启动成功", () => document.querySelector("[data-tool-workspace] footer")?.textContent.includes("上次：完成 1"));
+  await verifyExplorerSelection(page, "[data-tool-workspace]", path.join(dir, "mux-out", "clip.mp4"));
   await folder("视频文件夹", empty);
   await run();
   await alert("无法开始");
@@ -122,4 +158,60 @@ export async function checkMuxInputs(page, ui, dir, ffmpeg) {
   await alert("请选择视频文件夹");
   await page.evaluate(async () => (await import("/src/state/settings.ts")).useSettings.getState().update({ speedFit: false }));
   await ui.nav(page, "batch", "视频队列");
+}
+
+export async function checkBatchResults(page, ui, dir, media) {
+  const root = path.join(dir, "run-results");
+  fs.mkdirSync(root);
+  const good = path.join(root, "good.mp4");
+  const failed = path.join(root, "retry.mp4");
+  fs.copyFileSync(media.a, good);
+  fs.copyFileSync(media.b, failed);
+  await ui.nav(page, "batch", "视频队列");
+  await ui.clearQueue(page);
+  const previous = await page.evaluate(async () => {
+    const store = (await import("/src/state/settings.ts")).useSettings.getState();
+    const before = store.settings;
+    store.update({ removeFinished: true, moveBack: true, deleteSource: false, skipDone: false, outByName: true,
+      nameTemplate: "{name}_result", openOutput: false });
+    return before;
+  });
+  try {
+    await ui.dropOnQueue(page, [good, failed]);
+    await ui.waitRows(page, "两个测试视频已导入", (rows) => rows.length === 2);
+    await ui.setOutputDir(page, path.join(root, "out"));
+    // 用普通文件占用此任务的输出子目录；预览仍可正常读取两段源视频。
+    const blockedDir = path.join(root, "out", "retry");
+    fs.writeFileSync(blockedDir, "output directory conflict", { flag: "wx" });
+    await ui.startBatch(page);
+    await ui.waitBatchFinished(page);
+    const open = () => page.click({ selector: "button", text: "查看批次结果" });
+    await open();
+    await page.waitFor("成功项移除后仍保留结果", () => document.querySelector("[role=dialog]")?.textContent.includes("成功 1 · 失败 1"));
+    const output = path.join(root, "good_result.mp4");
+    assert.ok(fs.statSync(output).size > 0);
+    fs.renameSync(output, output + ".offline");
+    await page.click({ selector: "[role=dialog] button", label: `定位 ${output}` });
+    await page.waitFor("定位失败在结果内提示", () => document.querySelector("[role=dialog] [role=alert]")?.textContent.includes("找不到输出"));
+    fs.renameSync(output + ".offline", output);
+    fs.renameSync(blockedDir, path.join(root, "resolved-conflict"));
+    await page.click({ selector: "[role=dialog] button", text: "按当前配方重试失败项（1）" });
+    await page.waitFor("重试结束且两项已从队列移除", async () => {
+      const q = (await import("/src/state/queue.ts")).useQueue.getState();
+      return !q.running && q.items.length === 0 && q.lastRun?.done === 1;
+    });
+    await open();
+    await page.waitFor("保留两项的最终成品", () => {
+      const dialog = document.querySelector("[role=dialog]");
+      return dialog?.textContent.includes("成功 2 · 失败 0") && dialog.querySelectorAll("button[aria-label^='定位 ']").length === 2;
+    });
+    assert.deepEqual(fs.readdirSync(root).filter((f) => f.includes("_result")).sort(), ["good_result.mp4", "retry_result.mp4"]);
+    const remaining = fs.readdirSync(path.join(root, "out"), { recursive: true, withFileTypes: true });
+    assert.ok(remaining.every((entry) => entry.isDirectory()));
+    await verifyExplorerSelection(page, "[role=dialog]", output);
+    await verifyExplorerSelection(page, "[role=dialog]", path.join(root, "retry_result.mp4"));
+    await page.click({ selector: "[data-slot=dialog-close]" });
+  } finally {
+    await page.evaluate(async (settings) => (await import("/src/state/settings.ts")).useSettings.getState().update(settings), previous);
+  }
 }

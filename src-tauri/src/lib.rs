@@ -148,6 +148,7 @@ pub fn run() {
             commands::system::close_prompt_shown,
             commands::system::close_prompt_dismissed,
             commands::system::open_folder,
+            commands::system::reveal_output,
             commands::system::open_data_dir,
             commands::system::open_project_page,
             commands::system::check_update,

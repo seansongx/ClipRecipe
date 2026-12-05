@@ -475,7 +475,28 @@ pub fn sync_tray(app: &AppHandle, enabled: bool) -> Result<(), String> {
         if let Some(icon) = app.default_window_icon() {
             builder = builder.icon(icon.clone());
         }
-        builder.build(app)?;
+        let _tray = builder.build(app)?;
+        #[cfg(target_os = "macos")]
+        if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
+            use objc2::{runtime::AnyObject, sel, MainThreadMarker};
+            use objc2_app_kit::NSAccessibility;
+            use objc2_foundation::NSString;
+
+            _tray.with_inner_tray_icon(move |inner| {
+                let mtm = MainThreadMarker::new().expect("托盘操作在主线程运行");
+                let Some(button) = inner.ns_status_item().and_then(|item| item.button(mtm)) else {
+                    return Ok(());
+                };
+                let window = main.ns_window()?;
+                // tray-icon 的子视图处理鼠标事件。VoiceOver 的 AXPress 触发的是原生按钮动作。
+                unsafe {
+                    button.setAccessibilityLabel(Some(&NSString::from_str("剪方，显示主窗口")));
+                    button.setTarget(Some(&*window.cast::<AnyObject>()));
+                    button.setAction(Some(sel!(makeKeyAndOrderFront:)));
+                }
+                Ok::<(), tauri::Error>(())
+            })??;
+        }
         Ok(())
     };
     build().map_err(|e| format!("无法创建托盘图标：{e}"))

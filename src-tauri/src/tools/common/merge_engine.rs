@@ -607,11 +607,10 @@ pub fn insert_middles(
 ) -> Result<Vec<Segment>, String> {
     let mut cache: HashMap<PathBuf, MediaInfo> = HashMap::new();
     let mut out = Vec::with_capacity(clips.len() * 2);
-    let total = clips.len();
-    for (i, clip) in clips.into_iter().enumerate() {
+    let mut middles = middle_paths(source, clips.len(), &mut ctx.rng)?.into_iter();
+    for clip in clips {
         out.push(clip);
-        if i + 1 < total {
-            let path = source.pick(VIDEO_EXTENSIONS, i, &mut ctx.rng)?;
+        if let Some(path) = middles.next() {
             let info = match cache.get(&path) {
                 Some(info) => info.clone(),
                 None => {
@@ -626,6 +625,16 @@ pub fn insert_middles(
         }
     }
     Ok(out)
+}
+
+pub fn middle_paths(
+    source: &AssetSource,
+    count: usize,
+    rng: &mut SeededRng,
+) -> Result<Vec<PathBuf>, String> {
+    (0..count.saturating_sub(1))
+        .map(|i| source.pick(VIDEO_EXTENSIONS, i, rng))
+        .collect()
 }
 
 /// 按合并参数把片段合成一个输出（中间视频、无损 / 重编码、转场）。占一步进度。

@@ -65,7 +65,15 @@ function ToolList({ tools, heading }: { tools: Feature[]; heading: string }) {
       {tools.length === 0 ? (
         <p role="status" className="px-2.5 py-4 text-xs text-muted-foreground">没有匹配的工具</p>
       ) : (
-        <Tabs value={openId ?? ""} onValueChange={(v) => select(String(v))} orientation="vertical" className="gap-0">
+        <Tabs
+          value={openId}
+          onValueChange={(value, details) => {
+            // 筛选已经选定了下一项。忽略旧标签卸载时 Tabs 发出的临时替代项。
+            if (details.reason === "none" && typeof value === "string") select(value);
+          }}
+          orientation="vertical"
+          className="gap-0"
+        >
           <VerticalTabsList aria-label="工具" className={FLAT_LIST}>
             {tools.map((tool) => (
               <TabsTrigger

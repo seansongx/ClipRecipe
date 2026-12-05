@@ -60,6 +60,7 @@ impl PipelineModule for DropFramesParams {
         let n = self.interval.sample(&mut ctx.rng);
         // 按帧序号丢帧：前面若有模块输出了可变帧率，先恢复恒定帧率
         ctx.ensure_cfr();
+        let frames = (ctx.stream.duration * ctx.stream.fps).round() as u64;
         ctx.graph.video(format!("select='mod(n+1,{n})'"));
         if self.sync_audio {
             ctx.graph.video("setpts=N/FRAME_RATE/TB");
@@ -69,6 +70,13 @@ impl PipelineModule for DropFramesParams {
         } else {
             // 保留原时间戳：被丢掉的位置留空
             ctx.stream.vfr = true;
+        }
+        if ctx.preview {
+            ctx.preview_details.push(format!(
+                "每 {n} 帧抽 1 帧，预计移除 {} 帧，输出 {:.2} 秒",
+                frames / u64::from(n),
+                ctx.stream.duration
+            ));
         }
         Ok(())
     }

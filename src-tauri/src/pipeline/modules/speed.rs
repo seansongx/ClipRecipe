@@ -203,6 +203,12 @@ impl SpeedParams {
         let mut rates = [self.rate.sample_rounded(&mut ctx.rng, 2)];
         self.apply_floor(ctx, &[duration], &mut rates);
         let rate = rates[0];
+        if ctx.preview {
+            ctx.preview_details.push(format!(
+                "倍率 {rate:.2}×，预计时长 {:.2} 秒",
+                duration / rate
+            ));
+        }
         if (rate - 1.0).abs() < 1e-9 {
             return;
         }
@@ -229,6 +235,17 @@ impl SpeedParams {
             .collect();
         let lengths: Vec<f64> = bounds.windows(2).map(|w| w[1] - w[0]).collect();
         self.apply_floor(ctx, &lengths, &mut rates);
+        if ctx.preview {
+            for (i, rate) in rates.iter().enumerate() {
+                ctx.preview_details.push(format!(
+                    "第 {} 段：{:.2}–{:.2} 秒，{rate:.2}×，输出 {:.2} 秒",
+                    i + 1,
+                    bounds[i],
+                    bounds[i + 1],
+                    lengths[i] / rate
+                ));
+            }
+        }
         let sample_rate = self.sample_rate(ctx);
 
         let video = ctx.graph.take_video();
@@ -302,6 +319,10 @@ impl PipelineModule for SpeedParams {
 
     fn enabled(&self) -> bool {
         self.enabled
+    }
+
+    fn preview_seekable(&self) -> bool {
+        false
     }
 
     fn apply(&self, ctx: &mut BuildContext) -> Result<(), String> {

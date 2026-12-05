@@ -79,12 +79,17 @@ pub fn subfolder_groups(
     root: &Path,
     recursive: bool,
 ) -> Result<Vec<(String, Vec<PathBuf>)>, String> {
+    Ok(scan_groups(root, recursive)?.into_iter().filter(|(_, files)| !files.is_empty()).collect())
+}
+
+pub(crate) fn scan_groups(
+    root: &Path,
+    recursive: bool,
+) -> Result<Vec<(String, Vec<PathBuf>)>, String> {
     let read_err = |e: std::io::Error| format!("无法读取文件夹 {}：{e}", root.display());
     let mut groups = Vec::new();
     let top = fsutil::list_files(root, false, VIDEO_EXTENSIONS).map_err(read_err)?;
-    if !top.is_empty() {
-        groups.push((folder_name(root), top));
-    }
+    groups.push((folder_name(root), top));
     let mut subdirs: Vec<PathBuf> = std::fs::read_dir(root)
         .map_err(read_err)?
         .flatten()
@@ -93,10 +98,8 @@ pub fn subfolder_groups(
         .collect();
     subdirs.sort_by(|a, b| natural_cmp(&folder_name(a), &folder_name(b)));
     for sub in subdirs {
-        let files = fsutil::list_files(&sub, recursive, VIDEO_EXTENSIONS).unwrap_or_default();
-        if !files.is_empty() {
-            groups.push((folder_name(&sub), files));
-        }
+        let files = fsutil::list_files(&sub, recursive, VIDEO_EXTENSIONS).map_err(read_err)?;
+        groups.push((folder_name(&sub), files));
     }
     Ok(groups)
 }

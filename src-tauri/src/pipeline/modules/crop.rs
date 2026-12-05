@@ -264,6 +264,17 @@ impl PipelineModule for CropParams {
         let source = ctx.source_size();
         let (fw, fh) = (ctx.stream.width, ctx.stream.height);
         let rect = self.compute_rect(fw, fh, source, &mut ctx.rng)?;
+        if ctx.preview {
+            ctx.preview_details.push(format!(
+                "裁剪：左 {}、上 {}、右 {}、下 {} px，保留 {}×{} px",
+                rect.x,
+                rect.y,
+                fw - rect.x - rect.width,
+                fh - rect.y - rect.height,
+                rect.width,
+                rect.height
+            ));
+        }
         if rect.x == 0 && rect.y == 0 && rect.width == fw && rect.height == fh {
             return Ok(());
         }

@@ -41,7 +41,7 @@ impl Default for SmartTrimParams {
 }
 
 impl SmartTrimParams {
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         if !(self.scene_threshold.is_finite() && (0.0..=1.0).contains(&self.scene_threshold)) {
             return Err("场景切换阈值必须在 0～1 之间".into());
         }
@@ -59,7 +59,7 @@ impl SmartTrimParams {
         Ok(())
     }
 
-    fn detect(&self) -> SceneDetect {
+    pub(crate) fn detect(&self) -> SceneDetect {
         SceneDetect {
             threshold: self.scene_threshold,
             min_gap: MIN_GAP,

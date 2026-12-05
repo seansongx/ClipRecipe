@@ -88,6 +88,8 @@ function RemoveWatermarkForm({ value, onChange }: ModuleFormProps<RemoveWatermar
           hint="最多 2 处，坐标为源视频像素；超出画面的部分自动裁掉，过小（不足 8 像素）的区域会报错。预览时区域用黄框标出。"
         >
           <RegionPicker
+            minSize={8}
+            evenPixels
             value={value.regions}
             onChange={(regions) => onChange({ regions })}
             max={2}

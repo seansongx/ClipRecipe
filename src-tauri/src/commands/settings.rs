@@ -60,3 +60,15 @@ pub fn default_recipe() -> Recipe {
 pub fn data_dir(app: AppHandle) -> Result<String, String> {
     Ok(config_dir(&app)?.to_string_lossy().into_owned())
 }
+
+#[tauri::command]
+pub fn invalid_name_patterns(text: String) -> Vec<String> {
+    text.lines()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            regex::Regex::new(line)
+                .err()
+                .map(|e| format!("第 {} 行：{e}", i + 1))
+        })
+        .collect()
+}

@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   DropdownMenu,
@@ -54,7 +55,7 @@ import { useSettings } from "@/state/settings";
 
 /** 背景音支持独立试听，其余模块按画面预览能力显示入口。 */
 function canPreview(id: string): boolean {
-  return !!PIPELINE_DEFS[id]?.Form && (id === "pipe.bgm" || !PREVIEW_EXCLUDED.includes(id));
+  return !!PIPELINE_DEFS[id]?.Form && (["pipe.bgm", "pipe.speed", "pipe.intro-outro"].includes(id) || !PREVIEW_EXCLUDED.includes(id));
 }
 
 /**
@@ -250,7 +251,9 @@ function RecipeFooter({ outputBox, outputDropTarget }: OutputDropProps) {
   const items = useQueue((s) => s.items);
   const running = useQueue((s) => s.running);
   const skipDone = useSettings((s) => s.settings.skipDone);
-  const plan = useMemo(() => planBatch(running ? [] : items, skipDone), [items, skipDone, running]);
+  const exportSeed = useQueue((s) => s.exportSeed);
+  const includeDone = useQueue((s) => s.includeDoneOnce);
+  const plan = useMemo(() => planBatch(running ? [] : items, skipDone && !includeDone), [items, skipDone, running, includeDone]);
   const importing = useQueue((s) => s.importing);
   const { start, stop } = useQueue.getState();
   const keys = useShortcutLabels();
@@ -277,6 +280,13 @@ function RecipeFooter({ outputBox, outputDropTarget }: OutputDropProps) {
           {plan.offline > 0 && ` · 素材离线 ${plan.offline} 个`}
           {plan.simulated > 0 && ` · 模拟任务 ${plan.simulated} 个`}
         </p>
+      )}
+      {!running && exportSeed !== null && <button type="button" className="text-left text-xs underline" onClick={() => useQueue.setState({ exportSeed: null })}>首轮使用预览种子 {exportSeed} · 取消</button>}
+      {!running && skipDone && items.some((i) => i.state === "done") && (
+        <label className="flex items-center gap-2 text-xs">
+          <Checkbox aria-label="仅本次重新处理已完成项" checked={includeDone} onCheckedChange={(checked) => useQueue.setState({ includeDoneOnce: checked })} />
+          仅本次重新处理已完成项
+        </label>
       )}
       {!running && items.length > 0 && <BatchDetails plan={plan} />}
       {running ? (
@@ -365,7 +375,7 @@ function RecipeHeader() {
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
             <AlertDialogTitle>参数重置</AlertDialogTitle>
-            <AlertDialogDescription>确定把全部参数恢复为默认值吗？当前参数会丢失（可先导出配方）。</AlertDialogDescription>
+            <AlertDialogDescription>确定把全部参数恢复为默认值吗？重置后可撤销，直至下次修改配方。</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
@@ -395,6 +405,8 @@ export default function RecipePanel({ outputBox, outputDropTarget }: OutputDropP
     // 原先展开的步骤不再列出时收起，免得它以后再出现时自动展开
     if (openId && !next.some((m) => m.id === openId)) setOpenId(null);
   });
+  const imported = useRecipe((s) => s.imported);
+  const canUndo = useRecipe((s) => !!s.beforeReset);
   const importError = useRecipe((s) => s.importError);
   const enabledCount = PIPELINE_MODULES.filter((m) => modules[m.id]?.enabled).length;
   const hidden = PIPELINE_MODULES.filter((m) => !visible.includes(m));
@@ -411,6 +423,13 @@ export default function RecipePanel({ outputBox, outputDropTarget }: OutputDropP
   return (
     <aside className="flex w-[380px] shrink-0 flex-col border-l bg-card">
       <RecipeHeader />
+      {canUndo && <Button variant="outline" size="sm" onClick={useRecipe.getState().undoReset}>撤销配方重置</Button>}
+      {imported && <details className="px-4 pb-2 text-xs">
+        <summary>已导入配方 · 启用 {Object.values(modules).filter((m) => m.enabled).length} 步 · {imported.warnings.length ? "有兼容性提示" : "兼容"}</summary>
+        <p className="break-all">{imported.path}</p>
+        <p>{PIPELINE_MODULES.filter((m) => modules[m.id]?.enabled).map((m) => m.name).join("、") || "无启用步骤"}</p>
+        {imported.warnings.map((w, i) => <p key={i}>{w}</p>)}
+      </details>}
       {importError && <p role="alert" className="px-4 pb-2 text-xs text-destructive">{importError}</p>}
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-0.5 px-2 pb-2">

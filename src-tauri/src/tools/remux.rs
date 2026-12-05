@@ -64,6 +64,7 @@ impl Default for RemuxParams {
 /// 拼好的命令（不含开头的通用参数）与提示。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemuxCommand {
+    pub tracks: Vec<String>,
     pub args: Vec<String>,
     pub warnings: Vec<String>,
 }
@@ -84,6 +85,7 @@ pub fn build_args(
         ));
     }
     let mut warnings = Vec::new();
+    let mut tracks = vec![format!("视频（{}）→ 复制", video.codec)];
     let mut args: Vec<String> = vec!["-i".into(), input.into(), "-map".into(), "0:V".into()];
     let mut codecs: Vec<String> = vec!["-c:v".into(), "copy".into()];
 
@@ -101,6 +103,7 @@ pub fn build_args(
                 i + 1,
                 audio.codec
             ));
+            tracks.push(format!("音轨 {}（{}）→ AAC", i + 1, audio.codec));
             codecs.extend([
                 format!("-c:a:{i}"),
                 "aac".into(),
@@ -108,6 +111,7 @@ pub fn build_args(
                 format!("{}k", aac_kbps(audio.channels)),
             ]);
         } else {
+            tracks.push(format!("音轨 {}（{}）→ 复制", i + 1, audio.codec));
             codecs.extend([format!("-c:a:{i}"), "copy".into()]);
         }
     }
@@ -120,21 +124,25 @@ pub fn build_args(
                 Some(true) | None => "copy",
                 Some(false) if matches!(ext, "mp4" | "mov") && is_text_subtitle(&sub.codec) => "mov_text",
                 Some(false) => {
+                    tracks.push(format!("字幕轨 {}（{}）→ 丢弃", j + 1, sub.codec));
                     dropped += 1;
                     continue;
                 }
             };
             args.extend(["-map".into(), format!("0:s:{j}")]);
             codecs.extend([format!("-c:s:{kept}"), target.into()]);
+            tracks.push(format!("字幕轨 {}（{}）→ {}", j + 1, sub.codec, if target == "copy" { "复制" } else { target }));
             kept += 1;
         }
     } else if !info.subtitles.is_empty() {
+        tracks.extend(info.subtitles.iter().enumerate().map(|(i,s)| format!("字幕轨 {}（{}）→ 丢弃", i+1, s.codec)));
         warnings.push("已按设置去掉字幕轨".into());
     }
     if dropped > 0 {
         warnings.push(format!("{dropped} 条字幕轨无法放进 {ext}，已丢弃"));
     }
     if info.has_cover {
+        tracks.push("封面图 → 丢弃".into());
         warnings.push("封面图不会保留".into());
     }
 
@@ -144,7 +152,7 @@ pub fn build_args(
         args.extend(["-movflags".into(), "+faststart".into()]);
     }
     args.push(output.into());
-    Ok(RemuxCommand { args, warnings })
+    Ok(RemuxCommand { args, warnings, tracks })
 }
 
 impl Tool for RemuxParams {

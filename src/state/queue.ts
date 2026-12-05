@@ -12,6 +12,7 @@ import {
   restoreQueue,
   recoverQueueTasks,
   saveQueue,
+  probeMedia,
   prioritizeTask,
   startJobs,
   stopJobs,
@@ -20,6 +21,7 @@ import {
   type ImportResult,
   type JobEvent,
   type MediaInfo,
+  type OutputStats,
   type Recipe,
   type SavedTask,
   type TaskSpec,
@@ -56,6 +58,14 @@ export interface QueueItem {
   cover: string | null;
 }
 
+export interface AttachmentChange {
+  id: string;
+  path: string;
+  kind: AttachmentKind;
+  before: string | null;
+  after: string | null;
+}
+
 export type AttachmentKind = "subtitle" | "cover";
 
 /** 和实际提交共用队列序号、探测信息及跳过规则。 */
@@ -73,9 +83,9 @@ export function planBatch(items: QueueItem[], skipDone: boolean) {
     } else if (item.offline) {
       offline++;
       skipped.push({ id: item.id, path: item.path, reason: "素材离线" });
-    } else if (item.probeError && !item.info) {
+    } else if (item.probeError || (item.info && !item.info.video)) {
       unreadable++;
-      skipped.push({ id: item.id, path: item.path, reason: `无法读取：${item.probeError}` });
+      skipped.push({ id: item.id, path: item.path, reason: `无法读取：${item.probeError ?? "没有视频轨道"}` });
     } else if (skipDone && item.state === "done") {
       completed++;
       skipped.push({ id: item.id, path: item.path, reason: "已完成" });
@@ -96,6 +106,7 @@ export interface RunStats {
 }
 
 export interface BatchResult {
+  stats?: OutputStats[];
   id: string;
   path: string;
   state: TaskState | "skipped";
@@ -104,6 +115,8 @@ export interface BatchResult {
 }
 
 interface QueueState {
+  exportSeed: number | null;
+  includeDoneOnce: boolean;
   previewTime: BatchTime | null;
   items: QueueItem[];
   selected: Set<string>;
@@ -125,7 +138,11 @@ interface QueueState {
   recover: (ids: string[], newRoot?: string) => Promise<void>;
   /** 设置 / 清除所选视频关联的字幕或封面。 */
   setAttachment: (ids: string[], kind: AttachmentKind, path: string | null) => void;
-  /** 全部重载：重新查找每个视频的同名字幕与封面（找不到的清除）。 */
+  attachmentChanges: AttachmentChange[] | null;
+  loadingSidecars: boolean;
+  finishReload: (changes: AttachmentChange[]) => void;
+  retryProbe: (id: string) => Promise<void>;
+  probing: Set<string>;
   reloadSidecars: () => Promise<void>;
   /** 读取上次保存的未完成任务（set.keep-queue）。 */
   restore: () => Promise<void>;
@@ -165,6 +182,8 @@ function patchItem(items: QueueItem[], id: string, patch: Partial<QueueItem>): Q
 }
 
 export const useQueue = create<QueueState>((set, get) => ({
+  exportSeed: null,
+  includeDoneOnce: false,
   previewTime: null,
   items: [],
   selected: new Set(),
@@ -240,26 +259,63 @@ export const useQueue = create<QueueState>((set, get) => ({
     });
   },
 
+  attachmentChanges: null,
+  loadingSidecars: false,
   reloadSidecars: async () => {
+    if (get().loadingSidecars || get().attachmentChanges || get().running) return;
     const items = get().items.filter((i) => !i.offline && !isSimulated(i.id));
-    if (items.length === 0) return;
+    if (!items.length) return;
+    set({ loadingSidecars: true });
     try {
-      const found = await findSidecars(
-        items.map((i) => i.path),
-        { subtitle: true, cover: true },
-      );
-      const byId = new Map(items.map((item, i) => [item.id, found[i]]));
-      set({
-        items: get().items.map((item) => {
-          const hit = byId.get(item.id);
-          return hit ? { ...item, subtitle: hit.subtitle, cover: hit.cover } : item;
-        }),
+      const found = await findSidecars(items.map((i) => i.path), { subtitle: true, cover: true });
+      const changes: AttachmentChange[] = [];
+      items.forEach((item, index) => {
+        const hit = found[index];
+        if (!hit) return;
+        for (const kind of ["subtitle", "cover"] as const) {
+          if (item[kind] !== hit[kind]) changes.push({ id: item.id, path: item.path, kind, before: item[kind], after: hit[kind] });
+        }
       });
-      const subs = found.filter((f) => f.subtitle).length;
-      const covers = found.filter((f) => f.cover).length;
-      useLog.getState().add("info", `全部重载：找到同名字幕 ${subs} 个、同名封面 ${covers} 个`);
+      set({ attachmentChanges: changes });
     } catch (e) {
-      useLog.getState().add("error", `重载同名字幕 / 封面失败：${String(e)}`);
+      useLog.getState().add("error", "重载同名字幕 / 封面失败：" + String(e));
+    } finally {
+      set({ loadingSidecars: false });
+    }
+  },
+  finishReload: (changes) => {
+    const byId = new Map<string, AttachmentChange[]>();
+    for (const change of changes) {
+      const group = byId.get(change.id) ?? [];
+      group.push(change);
+      byId.set(change.id, group);
+    }
+    set({ attachmentChanges: null, items: get().items.map((item) => {
+      if (item.offline || get().running) return item;
+      let next = item;
+      for (const change of byId.get(item.id) ?? []) {
+        if (item.path === change.path && item[change.kind] === change.before) next = { ...next, [change.kind]: change.after };
+      }
+      return next;
+    }) });
+  },
+  probing: new Set(),
+  retryProbe: async (id) => {
+    const item = get().items.find((i) => i.id === id);
+    if (!item || item.offline || isSimulated(id) || get().running || get().probing.has(id)) return;
+    set({ probing: new Set(get().probing).add(id) });
+    const apply = (info: MediaInfo | null, probeError: string | null) => set({ items: get().items.map((i) =>
+      i.id === id && i.path === item.path && !i.offline ? { ...i, info, probeError } : i) });
+    try {
+      if (!(await requireFfmpeg("重新读取媒体信息"))) return;
+      const info = await probeMedia(item.path);
+      apply(info, info.video ? null : "没有视频轨道");
+    } catch (e) {
+      apply(null, String(e));
+    } finally {
+      const probing = new Set(get().probing);
+      probing.delete(id);
+      set({ probing });
     }
   },
 
@@ -427,7 +483,7 @@ export const useQueue = create<QueueState>((set, get) => ({
     const log = useLog.getState();
     const { settings } = useSettings.getState();
 
-    const plan = planBatch(items, settings.skipDone);
+    const plan = planBatch(items, settings.skipDone && (scope === "failed" || !get().includeDoneOnce));
     const previous = get();
     const failed = new Set(previous.results.filter((r) => r.state === "failed").map((r) => r.id));
     const tasks = scope === "failed" ? plan.tasks.filter((t) => failed.has(t.id)) : plan.tasks;
@@ -444,9 +500,11 @@ export const useQueue = create<QueueState>((set, get) => ({
           id: i.id, path: i.path, state: ids.has(i.id) ? "waiting" : "skipped",
           reason: skipped.get(i.id) ?? null, outputs: [],
         }));
+    const exportSeed = get().exportSeed;
     const startedAt = get().previewTime ?? batchTime();
     set({
       running: true,
+      includeDoneOnce: scope === "failed" && get().includeDoneOnce,
       previewTime: null,
       stopRequested: false,
       lastRun: null,
@@ -471,6 +529,7 @@ export const useQueue = create<QueueState>((set, get) => ({
     });
     try {
       startingJobs = startJobs({
+        ...(exportSeed === null ? {} : { seed: exportSeed }),
         tasks,
         recipe,
         settings,
@@ -478,11 +537,13 @@ export const useQueue = create<QueueState>((set, get) => ({
         startedAt,
       });
       const { seed } = await startingJobs;
+      if (get().exportSeed === exportSeed) set({ exportSeed: null });
       log.add("debug", `随机种子：${seed}`);
     } catch (e) {
       log.add("error", `无法开始处理：${String(e)}`);
       set({
         running: false,
+        includeDoneOnce: previous.includeDoneOnce,
         results: previous.results,
         lastRun: previous.lastRun,
         runOutputs: previous.runOutputs,
@@ -539,6 +600,9 @@ export const useQueue = create<QueueState>((set, get) => ({
 
   applyEvent: (event) => {
     switch (event.type) {
+      case "outputStats":
+        set({ results: get().results.map((r) => r.id === event.taskId ? { ...r, stats: [...(r.stats ?? []), event] } : r) });
+        break;
       case "taskState": {
         const patch: Partial<QueueItem> = { state: event.state };
         if (event.state === "done") {

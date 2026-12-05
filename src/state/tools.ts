@@ -13,6 +13,7 @@ import {
 } from "../features/tools";
 import { TOOLS } from "../features/registry";
 import type { JobEvent, TaskSpec, TaskState } from "../lib/backend";
+import { isSimulated } from "../lib/simulated";
 import { cancelToolItem, startTool, stopTool, type ToolParams } from "../lib/tools";
 import { requireFfmpeg } from "./ffmpeg";
 import { useLog } from "./log";
@@ -25,6 +26,7 @@ import { useSettings } from "./settings";
 export type VideoScope = "selected" | "all";
 
 export interface ToolRunItem {
+  skipped?: boolean;
   id: string;
   label: string;
   inputs: string[];
@@ -44,7 +46,7 @@ export interface ToolRun {
   running: boolean;
   /** 本次运行开始前最后一条日志的 ID（之后的日志属于本次运行） */
   logFrom: number;
-  summary: { done: number; failed: number; cancelled: number } | null;
+  summary: { skipped?: number; done: number; failed: number; cancelled: number } | null;
 }
 
 interface ToolsState {
@@ -118,7 +120,7 @@ export function videosInScope(items: QueueItem[], selected: Set<string>, scope: 
   const tasks: TaskSpec[] = [];
   items.forEach((item, index) => {
     if (scope === "selected" && !selected.has(item.id)) return;
-    if (item.offline || (item.probeError && !item.info)) return;
+    if (isSimulated(item.id) || item.offline || item.probeError || (item.info && !item.info.video)) return;
     tasks.push({ id: item.id, path: item.path, sourceRoot: item.sourceRoot, info: item.info, number: index + 1 });
   });
   return tasks;
@@ -215,7 +217,7 @@ export const useTools = create<ToolsState>((set, get) => ({
       return;
     }
     if (!(await requireFfmpeg("运行工具"))) {
-      report("error", "FFmpeg 尚未就绪，请在设置的运行环境中检查后重试");
+      report("error", "FFmpeg 尚未就绪，请查看工作区顶部的安装提示，完成后重试");
       return;
     }
     if (get().openId !== openId || get().run?.running) return;
@@ -227,7 +229,7 @@ export const useTools = create<ToolsState>((set, get) => ({
     try {
       const response = await startTool({
         tool: openId,
-        ...(openId === "tool.av-mux" ? { seed: get().avMuxSeed } : {}),
+        ...(["tool.av-mux", "tool.merge", "tool.folder-merge"].includes(openId) ? { seed: get().avMuxSeed } : {}),
         params: params[openId] ?? toolDefaults(openId),
         videos,
         folders: chosen,
@@ -286,7 +288,10 @@ export const useTools = create<ToolsState>((set, get) => ({
         if (!run) return;
         const patch: Partial<ToolRunItem> = { state: event.state };
         if (event.state === "running") patch.percent = 0;
-        if (event.state === "done") patch.percent = 100;
+        if (event.state === "done") {
+          patch.percent = 100;
+          patch.skipped = run.toolId === "tool.subtitle-extract" && !event.outputs?.length;
+        }
         if (event.state === "done" || event.state === "failed" || event.state === "cancelled") {
           patch.outputs = event.outputs ?? [];
         }
@@ -333,12 +338,13 @@ export const useTools = create<ToolsState>((set, get) => ({
         break;
       case "runFinished":
         if (!run) return;
+        const skipped = run.items.filter((i) => i.skipped).length;
         set({
-          ...(run.toolId === "tool.av-mux" ? { avMuxSeed: Math.floor(Math.random() * 2 ** 32) } : {}),
+          ...(["tool.av-mux", "tool.merge", "tool.folder-merge"].includes(run.toolId) ? { avMuxSeed: Math.floor(Math.random() * 2 ** 32) } : {}),
           run: {
             ...run,
             running: false,
-            summary: { done: event.done, failed: event.failed, cancelled: event.cancelled },
+            summary: { done: event.done - skipped, skipped, failed: event.failed, cancelled: event.cancelled },
           },
         });
         break;

@@ -377,6 +377,40 @@ fn color_tags(paths: &FfmpegPaths, file: &Path) -> (String, String, String) {
 }
 
 #[test]
+#[ignore = "需要支持 10 bit HEVC 的硬件编码器"]
+fn hardware_hdr_output_retains_pq_and_reports_the_encoder() {
+    let paths = ffmpeg_paths();
+    let dir = TempDir::new("hdr-gpu");
+    let input = dir.join("src/hdr.mp4");
+    make_hdr(&paths, &input);
+    let settings = Settings {
+        gpu: true,
+        hdr_to_sdr: false,
+        ..Settings::default()
+    };
+    let mut run = config(&paths, Recipe::disabled(), settings, &dir.join("out"));
+    run.encoders = ffmpeg::encoders::detect(&paths.ffmpeg);
+    let expected = run.encoders.select(ffmpeg::VideoCodec::Hevc, true);
+    assert!(expected.is_hardware(), "未探测到 HEVC 硬件编码器");
+    let (output, events) = run_one(run, &input, TaskAttachments::default());
+    let video = probe(&paths, &output).video.unwrap();
+    assert_eq!(video.codec, "hevc");
+    assert_eq!(video.pix_fmt, "yuv420p10le");
+    assert_eq!(video.color_transfer, "smpte2084");
+    assert_eq!(video.color_primaries, "bt2020");
+    assert!(events.iter().any(|event| matches!(event,
+        JobEvent::OutputStats { encoder, software_fallback: false, .. } if encoder == expected.name()
+    )));
+    println!(
+        "已验证 {}，{}，{}，{}",
+        expected.name(),
+        video.pix_fmt,
+        video.color_transfer,
+        video.color_primaries
+    );
+}
+
+#[test]
 fn hdr_is_tone_mapped_or_kept_as_10bit_hevc() {
     let paths = ffmpeg_paths();
     let dir = TempDir::new("m4-hdr");

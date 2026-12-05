@@ -33,6 +33,6 @@ export const useEncoders = create<EncodersState>((set) => ({
 /** 编码器名称的说明，如 “软件编码 libx264”“硬件编码 h264_nvenc（NVIDIA）”。 */
 export function describeEncoder(name: string): string {
   if (name.startsWith("lib")) return `软件编码 ${name}`;
-  const vendor = name.includes("nvenc") ? "NVIDIA" : name.includes("qsv") ? "Intel" : name.includes("amf") ? "AMD" : "";
+  const vendor = name.includes("videotoolbox") ? "Apple" : name.includes("nvenc") ? "NVIDIA" : name.includes("qsv") ? "Intel" : name.includes("amf") ? "AMD" : "";
   return `硬件编码 ${name}${vendor ? `（${vendor}）` : ""}`;
 }

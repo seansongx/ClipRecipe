@@ -278,3 +278,50 @@ fn srt_beside_the_source_does_not_overwrite_by_default() {
     assert!(srt.to_lowercase().contains("hello"), "{srt}");
     assert!(all_files(&out).is_empty());
 }
+
+/// 使用 whisper.cpp 的公开 JFK 样本验证 CLI 转写、时间轴和烧录。
+#[test]
+#[ignore = "需要 CLIPRECIPE_WHISPER_CLI、CLIPRECIPE_WHISPER_MODEL 和 CLIPRECIPE_JFK_WAV"]
+fn cli_transcribes_recorded_speech() {
+    let paths = ffmpeg_paths();
+    let dir = TempDir::new("asr-recording");
+    let input = dir.join("speech.mp4");
+    let recording = std::env::var("CLIPRECIPE_JFK_WAV").unwrap();
+    let status = std::process::Command::new(&paths.ffmpeg)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=320x240:r=25",
+            "-i",
+            &recording,
+            "-shortest",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&input)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let (summary, events) = run_tool(
+        tool_config(&paths, &dir.join("out"), &dir.join("tmp")),
+        registered(
+            "tool.subtitle-asr",
+            json!({
+                "engine": "cli", "cliPath": std::env::var("CLIPRECIPE_WHISPER_CLI").unwrap(),
+                "modelPath": model().unwrap(), "language": "en", "burn": true
+            }),
+        ),
+        &[video_task("speech", &input)],
+    );
+    assert_eq!(summary.done, 1, "{:#?}", events.snapshot());
+    let files = done_outputs(&events, "speech");
+    let text = std::fs::read_to_string(&files[0]).unwrap().to_lowercase();
+    assert!(text.contains(" --> ") && text.contains("country"), "{text}");
+    assert!(probe(&paths, &files[1]).duration > 9.0);
+}

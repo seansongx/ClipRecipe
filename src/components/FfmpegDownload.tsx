@@ -68,6 +68,7 @@ export function FfmpegDownloadNote() {
 /** 批量处理页：没有可用的 FFmpeg 时的提示。启动时会自动开始下载，这里显示进度；取消或失败后可在这里重试（不阻塞界面，可关闭）。 */
 export function FfmpegMissingBanner() {
   const status = useFfmpeg((s) => s.status);
+  const checking = useFfmpeg((s) => s.checking);
   const dismissed = useFfmpeg((s) => s.bannerDismissed);
   const running = useFfmpeg((s) => s.download.kind === "running");
   if (!status || (status.available && !running) || (dismissed && !running)) return null;
@@ -93,7 +94,7 @@ export function FfmpegMissingBanner() {
           <>
             <p className="text-muted-foreground">
               FFmpeg {managed.pinnedVersion}（约 {formatSize(managed.downloadSize)}）来自 npmmirror / npm 上的
-              @seankit/ffmpeg，是未经修改的上游构建，GPL 许可。启动时找不到会自动下载；也可以自行安装 FFmpeg 后在“设置 → 关于”中重新检测。
+              @seankit/ffmpeg，是未经修改的上游构建，GPL 许可。启动时找不到会自动下载；也可以自行安装 FFmpeg 后点“重新检测”。
             </p>
             <FfmpegDownloadControl idleLabel={`下载 FFmpeg（${formatSize(managed.downloadSize)}）`} />
           </>
@@ -103,6 +104,7 @@ export function FfmpegMissingBanner() {
           </p>
         )}
       </div>
+      {!running && <Button size="sm" variant="outline" disabled={checking} onClick={() => void useFfmpeg.getState().redetect()}>{checking ? "检测中…" : "重新检测"}</Button>}
       {!running && (
         <Hint label="暂不下载">
           <Button

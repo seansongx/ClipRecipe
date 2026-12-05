@@ -513,6 +513,14 @@ impl TaskRun<'_> {
                     let _ = std::fs::remove_file(&temp);
                     format!("无法写入输出文件 {}：{e}", plan.path.display())
                 })?;
+                shared.emit(JobEvent::OutputStats {
+                    task_id: task.id.clone(),
+                    round: slot.round,
+                    encoder: built.encoder.name().to_owned(),
+                    software_fallback: self.force_software,
+                    input_bytes: self.info.size,
+                    output_bytes: std::fs::metadata(&plan.path).ok().map(|m| m.len()),
+                });
                 shared.emit(JobEvent::Progress {
                     task_id: task.id.clone(),
                     percent: overall_percent(slot, 100.0),

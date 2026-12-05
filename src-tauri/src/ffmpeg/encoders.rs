@@ -27,12 +27,14 @@ pub enum HwVendor {
     Nvenc,
     Qsv,
     Amf,
+    VideoToolbox,
 }
 
 impl HwVendor {
-    pub const ALL: [HwVendor; 3] = [HwVendor::Nvenc, HwVendor::Qsv, HwVendor::Amf];
+    pub const ALL: [HwVendor; 4] = [Self::Nvenc, Self::Qsv, Self::Amf, Self::VideoToolbox];
     /// 核显优先（`set.gpu`）时的顺序：Intel 核显（QSV）→ AMD（AMF，常见于 APU）→ NVIDIA 独显。
-    pub const INTEGRATED_FIRST: [HwVendor; 3] = [HwVendor::Qsv, HwVendor::Amf, HwVendor::Nvenc];
+    pub const INTEGRATED_FIRST: [HwVendor; 4] =
+        [Self::Qsv, Self::Amf, Self::VideoToolbox, Self::Nvenc];
 
     /// 显示名称。
     pub fn label(&self) -> &'static str {
@@ -40,15 +42,17 @@ impl HwVendor {
             HwVendor::Nvenc => "NVIDIA（NVENC）",
             HwVendor::Qsv => "Intel（QSV）",
             HwVendor::Amf => "AMD（AMF）",
+            HwVendor::VideoToolbox => "Apple（VideoToolbox）",
         }
     }
 
     /// Windows 下该厂商编码运行库（随显卡驱动安装）的文件名。
-    fn driver_library(&self) -> &'static str {
+    fn driver_library(&self) -> Option<&'static str> {
         match self {
-            HwVendor::Nvenc => "nvEncodeAPI64.dll",
-            HwVendor::Qsv => "libmfxhw64.dll",
-            HwVendor::Amf => "amfrt64.dll",
+            HwVendor::Nvenc => Some("nvEncodeAPI64.dll"),
+            HwVendor::Qsv => Some("libmfxhw64.dll"),
+            HwVendor::Amf => Some("amfrt64.dll"),
+            HwVendor::VideoToolbox => None,
         }
     }
 }
@@ -110,6 +114,8 @@ impl VideoEncoder {
             (Hevc, Some(Qsv)) => "hevc_qsv",
             (H264, Some(Amf)) => "h264_amf",
             (Hevc, Some(Amf)) => "hevc_amf",
+            (H264, Some(VideoToolbox)) => "h264_videotoolbox",
+            (Hevc, Some(VideoToolbox)) => "hevc_videotoolbox",
         }
     }
 
@@ -130,6 +136,7 @@ impl VideoEncoder {
             Some(HwVendor::Nvenc) => args.extend(s(&["-preset", "p5"])),
             Some(HwVendor::Qsv) => args.extend(s(&["-preset", "medium"])),
             Some(HwVendor::Amf) => args.extend(s(&["-quality", "balanced"])),
+            Some(HwVendor::VideoToolbox) => args.extend(s(&["-allow_sw", "0"])),
         }
         args.extend(s(&["-pix_fmt", self.pix_fmt()]));
         args
@@ -165,6 +172,7 @@ impl VideoEncoder {
             (Some(HwVendor::Nvenc), _) => s(&["-rc", "vbr", "-cq", "23", "-b:v", "0"]),
             (Some(HwVendor::Qsv), _) => s(&["-global_quality", "23"]),
             (Some(HwVendor::Amf), _) => s(&["-rc", "cqp", "-qp_i", "23", "-qp_p", "23"]),
+            (Some(HwVendor::VideoToolbox), _) => s(&["-q:v", "65"]),
         }
     }
 
@@ -179,6 +187,7 @@ impl VideoEncoder {
             (Some(HwVendor::Nvenc), _) => s(&["-rc", "vbr", "-cq", "32", "-b:v", "0"]),
             (Some(HwVendor::Qsv), _) => s(&["-global_quality", "32"]),
             (Some(HwVendor::Amf), _) => s(&["-rc", "cqp", "-qp_i", "32", "-qp_p", "32"]),
+            (Some(HwVendor::VideoToolbox), _) => s(&["-q:v", "50"]),
         };
         // AMF 的 cqp 模式不接受码率上限
         if let (Some(kbps), false) = (source_kbps, self.vendor == Some(HwVendor::Amf)) {
@@ -285,6 +294,7 @@ pub fn test_encoder(ffmpeg: &Path, encoder: VideoEncoder) -> bool {
 pub fn detect(ffmpeg: &Path) -> EncoderCaps {
     let candidates: Vec<VideoEncoder> = HwVendor::ALL
         .iter()
+        .filter(|&&vendor| vendor != HwVendor::VideoToolbox || cfg!(target_os = "macos"))
         .flat_map(|&v| {
             [
                 VideoEncoder::hardware(VideoCodec::H264, v),
@@ -449,9 +459,9 @@ pub fn driver_present(vendor: HwVendor) -> bool {
     let root = std::env::var_os("WINDIR")
         .or_else(|| std::env::var_os("SystemRoot"))
         .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    root.join("System32")
-        .join(vendor.driver_library())
-        .is_file()
+    vendor
+        .driver_library()
+        .is_some_and(|dll| root.join("System32").join(dll).is_file())
 }
 
 /// 装了某厂商的显卡驱动、但它的硬件编码器全部试编码失败的厂商（通常是驱动版本过低，或该显卡不支持编码）。

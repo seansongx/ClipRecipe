@@ -35,7 +35,7 @@ impl Default for RemoveStillParams {
 }
 
 impl RemoveStillParams {
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         if !(self.noise_db.is_finite() && (-100.0..0.0).contains(&self.noise_db)) {
             return Err("灵敏度必须在 -100～0 dB 之间（不含 0）".into());
         }
@@ -45,7 +45,7 @@ impl RemoveStillParams {
         Ok(())
     }
 
-    fn detect(&self) -> FreezeDetect {
+    pub(crate) fn detect(&self) -> FreezeDetect {
         FreezeDetect {
             noise_db: self.noise_db,
             min_duration: self.min_duration,

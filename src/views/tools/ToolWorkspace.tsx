@@ -7,7 +7,7 @@
 // 文件夹可以拖到“处理对象”的文件夹输入框和输出位置上（批量处理页的窗口级拖放只在批量处理页挂载）。
 // 宽度够时参数表单与其余内容左右两列，否则上下两段（容器查询）。
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { CircleAlert, Eye, Play, RotateCcw, Square, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import ChoiceGroup from "@/components/ChoiceGroup";
+import { FfmpegMissingBanner } from "@/components/FfmpegDownload";
 import FolderInput from "@/components/FolderInput";
 import FailureNote from "@/components/FailureNote";
 import Hint from "@/components/Hint";
@@ -27,13 +28,15 @@ import type { ToolDef } from "@/features/tools/types";
 import { isTauri, type Range } from "@/lib/backend";
 import OutputFiles from "@/components/OutputFiles";
 import { cn } from "@/lib/utils";
+import { previewToolPlan, type StartToolRequest, type ToolPlanRow } from "@/lib/tools";
 import type { LogEntry } from "@/state/log";
 import { useQueue } from "@/state/queue";
 import { useRecipe } from "@/state/recipe";
 import { usePreview } from "@/state/preview";
 import { useSettings } from "@/state/settings";
-import { isToolReady, useTools, type ToolRunItem, type VideoScope } from "@/state/tools";
+import { videosInScope, isToolReady, useTools, type ToolRunItem, type VideoScope } from "@/state/tools";
 import LogPanel from "../batch/LogPanel";
+import { CutReview } from "./SilenceAudition";
 import { TOOL_STATE_TONE, toolItemPercent, toolItemStatus } from "./itemStatus";
 
 /** 还不能用的工具的状态徽标文字（可用是常态，不加徽标）。 */
@@ -118,6 +121,43 @@ function Inputs({
       ))}
     </div>
   );
+}
+
+function PlanResults({ request }: { request: StartToolRequest }) {
+  const [rows, setRows] = useState<ToolPlanRow[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function refresh() {
+    setBusy(true);
+    setError("");
+    setRows(null);
+    try { setRows(await previewToolPlan(request)); }
+    catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
+  return <div className="space-y-1 text-xs">
+    <Button variant="outline" size="sm" disabled={!isTauri || busy} onClick={() => void refresh()}>{busy ? "正在预检…" : "查看处理计划"}</Button>
+    {error && <p role="alert">{error}</p>}
+    {rows && <div role="status" className="max-h-44 overflow-auto break-all">
+      {!rows.length && "当前范围没有可处理的视频"}
+      {rows.map((row, index) => <details key={index} open={rows.length === 1}>
+        <summary>{row.label} · {row.notes.join("；")}</summary>
+        {!!row.inputs.length && <ol className="list-inside list-decimal">{row.inputs.map((path,i) => <li key={i}>{path}</li>)}</ol>}
+      </details>)}
+    </div>}
+  </div>;
+}
+
+function ToolPlan({ id, params }: { id: string; params: StartToolRequest["params"] }) {
+  const items = useQueue((s) => s.items);
+  const selected = useQueue((s) => s.selected);
+  const scope = useTools((s) => s.scope);
+  const folders = useTools((s) => s.folders[id]);
+  const seed = useTools((s) => s.avMuxSeed);
+  const settings = useSettings((s) => s.settings);
+  const request = { tool: id, params, videos: id === "tool.folder-merge" ? [] : videosInScope(items, selected, scope),
+    folders: folders ?? {}, seed, settings, outputDir: settings.outputDir, bitrate: null };
+  return <PlanResults key={JSON.stringify(request)} request={request} />;
 }
 
 function ItemRow({ item, active }: { item: ToolRunItem; active: boolean }) {
@@ -207,6 +247,7 @@ function LoadedToolBody({ def }: { def: ToolDef }) {
                 ) : (
                   <p className="py-6 text-xs text-muted-foreground">该工具尚未实现，敬请期待。</p>
                 )}
+                {["tool.split", "tool.smart-trim", "tool.remove-still"].includes(id) && <CutReview tool={id} params={value} />}
               </div>
             </ScrollArea>
           </section>
@@ -214,6 +255,7 @@ function LoadedToolBody({ def }: { def: ToolDef }) {
           <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
             <div className="space-y-4">
               <Inputs def={def} dropBox={dropBox} dropHover={dropHover} />
+              {["tool.merge", "tool.folder-merge", "tool.remux", "tool.subtitle-extract"].includes(id) && <ToolPlan id={id} params={value} />}
               <div>
                 <SectionTitle>输出位置</SectionTitle>
                 <OutputPicker boxRef={dropBox(OUTPUT_DROP)} dropTarget={dropHover === OUTPUT_DROP} />
@@ -250,7 +292,7 @@ function LoadedToolBody({ def }: { def: ToolDef }) {
           {otherRunning
             ? `“${otherName ?? ""}”正在运行，结束后才能开始新的工具`
             : thisRun?.summary
-              ? `上次：完成 ${thisRun.summary.done} · 失败 ${thisRun.summary.failed} · 取消 ${thisRun.summary.cancelled}`
+              ? `上次：完成 ${thisRun.summary.done} · 失败 ${thisRun.summary.failed} · 取消 ${thisRun.summary.cancelled}${thisRun.summary.skipped ? ` · 跳过 ${thisRun.summary.skipped}` : ""}`
               : ""}
         </span>
         <div className="flex items-center gap-2">
@@ -352,6 +394,7 @@ export default function ToolWorkspace({ id }: { id: string }) {
       aria-labelledby={toolTabId(id)}
       className="flex h-full min-w-0 flex-col"
     >
+      <FfmpegMissingBanner />
       <ToolHeader feature={feature} />
       <WorkspaceBody key={id} id={id} />
     </div>

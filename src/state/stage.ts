@@ -47,6 +47,7 @@ interface StageState {
   seeds: number[];
   /** 选中的变体（主画面用它的种子） */
   variant: number;
+  bypassAdjust: boolean;
 
   /** 最近一次开始渲染时的输入（视图据此判断是否需要刷新） */
   key: string | null;
@@ -98,6 +99,7 @@ export function stageKey(
   time: number,
   seeds: number[],
   variant: number,
+  bypassAdjust = false,
 ): string | null {
   if (!video) return null;
   const count = variantCount(recipe.fission);
@@ -106,6 +108,7 @@ export function stageKey(
     video.subtitle,
     video.number,
     recipeKey(recipe),
+    bypassAdjust && !!recipe.modules["pipe.adjust"]?.enabled,
     settingsKey(settings),
     Math.round(time * 100) / 100,
     count > 0 ? seeds.slice(0, count) : seeds[0],
@@ -122,6 +125,7 @@ function currentKey(state: StageState): string | null {
     state.time,
     state.seeds,
     state.variant,
+    state.bypassAdjust,
   );
 }
 
@@ -141,6 +145,7 @@ export const useStage = create<StageState>((set, get) => ({
   timeFor: null,
   seeds: randomSeeds(),
   variant: 0,
+  bypassAdjust: false,
   key: null,
   loading: false,
   image: null,
@@ -173,7 +178,7 @@ export const useStage = create<StageState>((set, get) => ({
     const base = {
       path: selected.item.path,
       info: selected.item.info,
-      recipe,
+      recipe: state.bypassAdjust && recipe.modules["pipe.adjust"]?.enabled ? { ...recipe, modules: { ...recipe.modules, "pipe.adjust": { ...recipe.modules["pipe.adjust"], enabled: false } } } : recipe,
       settings,
       onlyModule: null,
       output: { kind: "frame" as const, time: state.time },

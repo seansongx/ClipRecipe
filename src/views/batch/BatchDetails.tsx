@@ -42,6 +42,7 @@ export default function BatchDetails({ plan }: { plan: ReturnType<typeof planBat
             <p>待处理：{task.path}</p>
             {entry && ("Err" in entry ? <p className="text-destructive">{entry.Err}</p> : entry.Ok.map((out) => (
               <div key={out.write.path} className="mt-1 pl-2 text-muted-foreground">
+                {settings.targetFormat === "source" && task.path.split(".").pop()?.toLowerCase() !== out.write.path.split(".").pop()?.toLowerCase() && <p>源扩展名无法沿用，预计改用 {out.write.path.split(".").pop()?.toUpperCase()}。</p>}
                 <p>写入：{out.write.path} {out.write.overwrite ? "（覆盖）" : out.write.renamed ? "（自动改名）" : ""}</p>
                 {out.destination !== out.write.path && <p>移回：{out.destination} {out.moveOverwrite ? "（替换）" : out.moveRenamed ? "（自动改名）" : ""}</p>}
               </div>

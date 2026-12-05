@@ -180,6 +180,7 @@ pub struct BuildContext<'a> {
     pub extra_inputs: Vec<InputSpec>,
     pub encode: EncodeParams,
     pub stream: StreamState,
+    preview_details: Vec<String>,
     warnings: Vec<String>,
     /// 模块登记的预览区域（见 [`Self::mark_preview_region`]）
     preview_regions: Vec<PreviewRegion>,
@@ -221,6 +222,7 @@ impl<'a> BuildContext<'a> {
                 audio_channels,
                 vfr: false,
             },
+            preview_details: Vec::new(),
             warnings: Vec::new(),
             preview_regions: Vec::new(),
             current_module: "",
@@ -421,6 +423,7 @@ pub struct BuiltCommand {
     /// 预计输出时长（秒）
     pub expected_duration: f64,
     pub encoder: VideoEncoder,
+    pub preview_details: Vec<String>,
     pub warnings: Vec<String>,
     /// 预览画面里模块登记的区域（正式构建为空；不属于命令本身，不随命令序列化）
     #[serde(skip)]
@@ -836,6 +839,7 @@ fn build_inner(
         expected_duration: stream.duration,
         encoder,
         warnings,
+        preview_details: Vec::new(),
         preview_regions: Vec::new(),
         temp_files: TempGuard::new(temp),
     })
@@ -968,6 +972,7 @@ fn finish_preview(
         encode,
         warnings,
         preview_regions,
+        preview_details,
         temp,
         ..
     } = ctx;
@@ -1013,6 +1018,7 @@ fn finish_preview(
         encoder: VideoEncoder::software(VideoCodec::H264),
         warnings,
         preview_regions,
+        preview_details,
         temp_files: TempGuard::new(temp),
     })
 }

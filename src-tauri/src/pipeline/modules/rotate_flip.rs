@@ -98,6 +98,10 @@ impl RotateFlipParams {
             AngleFit::ShowAll => {
                 let ow = even_up(w * c + h * s);
                 let oh = even_up(w * s + h * c);
+                if ctx.preview {
+                    ctx.preview_details
+                        .push(format!("旋转 {degrees}°，保留全部画面，黑边画布 {ow}×{oh}"));
+                }
                 ctx.graph
                     .video(format!("rotate={angle}:ow={ow}:oh={oh}:c=black"));
                 ctx.stream.width = ow;
@@ -110,6 +114,11 @@ impl RotateFlipParams {
                 let ch = even_down(h * k);
                 // 反正要重新缩放：奇数尺寸顺便取偶数，便于 yuv420p 编码
                 let (ow, oh) = (even_down(w), even_down(h));
+                if ctx.preview {
+                    ctx.preview_details.push(format!(
+                        "旋转 {degrees}°，中心裁剪 {cw}×{ch}，缩放到 {ow}×{oh}"
+                    ));
+                }
                 ctx.graph.video(format!(
                     "rotate={angle}:c=black,crop={cw}:{ch},scale={ow}:{oh},setsar=1"
                 ));

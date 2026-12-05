@@ -42,6 +42,7 @@ import Hint from "@/components/Hint";
 import NumberInput from "@/components/NumberInput";
 import VerticalTabsList from "@/components/VerticalTabsList";
 import {
+  invalidNamePatterns,
   getAppInfo,
   getDataDir,
   isTauri,
@@ -216,6 +217,17 @@ function ConvertGroup() {
   const toggle = useToggle();
   const cpuCores = useCpuCores();
   const regexId = useId();
+  const [patternErrors, setPatternErrors] = useState<string[]>([]);
+  useEffect(() => {
+    let active = true;
+    setPatternErrors([]);
+    if (!isTauri || !settings.nameStrip.regex || !settings.nameStrip.text) return;
+    const timer = setTimeout(() => {
+      invalidNamePatterns(settings.nameStrip.text).then((errors) => { if (active) setPatternErrors(errors); })
+        .catch((e) => { if (active) setPatternErrors([String(e)]); });
+    }, 200);
+    return () => { active = false; clearTimeout(timer); };
+  }, [settings.nameStrip.text, settings.nameStrip.regex]);
 
   return (
     <>
@@ -245,6 +257,8 @@ function ConvertGroup() {
         <Row label="文件名去除" hint="从输出文件名中去掉这些内容，每行一项">
           <Textarea
             aria-label="文件名去除"
+            aria-invalid={patternErrors.length > 0}
+            aria-describedby={patternErrors.length ? regexId + "-errors" : undefined}
             value={settings.nameStrip.text}
             onChange={(e) => update({ nameStrip: { ...settings.nameStrip, text: e.target.value } })}
             rows={2}
@@ -261,6 +275,7 @@ function ConvertGroup() {
               按正则表达式匹配
             </Label>
           </div>
+          {!!patternErrors.length && <div id={regexId + "-errors"} role="alert" className="text-xs text-destructive">{patternErrors.map((e) => <p className="whitespace-pre-wrap break-all" key={e}>{e}</p>)}</div>}
         </Row>
         <NameTemplateRow />
         <Row label="并行任务数" hint={`上限为 CPU 核心数（${cpuCores}）`}>
@@ -426,7 +441,7 @@ function GeneralGroup() {
   return (
     <>
       <Section title="编码与导入">
-        <Row label="GPU 硬件加速" hint="使用 NVENC / QSV / AMF；失败时自动改用软件编码">
+        <Row label="GPU 硬件加速" hint="使用可用的硬件编码器（NVENC、QSV、AMF 或 Apple VideoToolbox），失败时自动改用软件编码">
           {toggle("gpu", "GPU 硬件加速")}
           <GpuHint />
         </Row>

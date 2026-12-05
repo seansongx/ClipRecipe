@@ -663,6 +663,15 @@ impl PipelineModule for TextParams {
                 ctx.warn(format!("{label}：内容为空，已跳过"));
                 continue;
             }
+            if ctx.preview {
+                let end = if item.duration == 0.0 {
+                    ctx.stream.duration
+                } else {
+                    (item.start + item.duration).min(ctx.stream.duration)
+                };
+                ctx.preview_details
+                    .push(format!("{label}：{text}（{:.2}–{end:.2} 秒）", item.start));
+            }
             let filter = item.filter(ctx, &text, i, &label)?;
             ctx.graph.video(filter);
         }

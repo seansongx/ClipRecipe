@@ -2,6 +2,7 @@ import { useState } from "react";
 import OutputFiles from "@/components/OutputFiles";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { formatSize } from "@/lib/format";
 import { isTauri } from "@/lib/backend";
 import { useQueue } from "@/state/queue";
 import { useRecipe } from "@/state/recipe";
@@ -35,6 +36,11 @@ export default function BatchResults() {
             <ul className="divide-y">{rows.map((row) => <li key={row.id} className="py-1.5 text-xs">
               <p className="break-all select-text">{row.path}</p>
               {row.reason && <p className="break-all text-muted-foreground select-text">{row.reason}</p>}
+              {row.stats?.map((stat, i) => <p key={i} className="text-muted-foreground">
+                第 {stat.round} 轮 · {stat.encoder}{stat.softwareFallback && "（硬件失败后回退）"}
+                {stat.outputBytes !== null && ` · ${formatSize(stat.inputBytes)} → ${formatSize(stat.outputBytes)}`}
+                {stat.outputBytes !== null && stat.inputBytes > 0 && ` · 输出为源文件的 ${(stat.outputBytes * 100 / stat.inputBytes).toFixed(1)}%`}
+              </p>)}
               {row.outputs.length > 0 && <OutputFiles paths={row.outputs} />}
             </li>)}</ul>
           </section>;

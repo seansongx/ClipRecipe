@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import Hint from "@/components/Hint";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
@@ -9,6 +10,7 @@ import { formatDuration } from "@/lib/format";
 import { moduleName, stepName, usePreview } from "@/state/preview";
 import { useRecipe } from "@/state/recipe";
 import { useSettings } from "@/state/settings";
+import type { SpeedParams } from "@/features/pipeline/speed";
 import NumberInput from "./NumberInput";
 import PreviewExclusions from "./PreviewExclusions";
 
@@ -63,7 +65,7 @@ function PreviewDialog() {
         )}
       </div>
       {pipeline && result && status === "ready" && (
-        <div className="space-y-1 text-xs text-muted-foreground select-text">
+        <div className="max-h-[24vh] space-y-1 overflow-auto text-xs text-muted-foreground select-text">
           <p>
             {!audition && `${result.width}×${result.height} · `}{formatDuration(result.duration)} · 参与预览的步骤：
             {result.modules.length > 0 ? result.modules.map(stepName).join("、") : "无（仅缩小画面）"}
@@ -74,6 +76,7 @@ function PreviewDialog() {
               {fission > 1 && <p>裂变时可点“换一组随机值”查看另一种效果。</p>}
             </>
           )}
+          {result.details?.map((detail, i) => <p key={i} className="break-all">{detail}</p>)}
           {result.warnings.map((w) => (
             <p key={w} className="text-warning">
               {w}
@@ -82,6 +85,10 @@ function PreviewDialog() {
           {mode.kind === "tool" && <p>工具预览处理的是这一小段（低清）：按时间点填写的参数以片段的时间为准。</p>}
         </div>
       )}
+      {mode.kind === "pipeline" && mode.moduleId === "pipe.speed" && <label className="flex items-center gap-2 text-xs">
+        <Checkbox aria-label="试听时随速度变调" checked={usePreview.getState().samplePitch ?? !!(useRecipe.getState().recipe.modules["pipe.speed"] as SpeedParams)?.changePitch}
+          onCheckedChange={(checked) => usePreview.getState().auditionPitch(checked)} />试听时随速度变调
+      </label>}
       {pipeline && !audition && (
         <DialogFooter className="sm:justify-start">
           <PreviewControls

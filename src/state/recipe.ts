@@ -36,6 +36,9 @@ function persist(recipe: Recipe) {
 
 interface RecipeState {
   recipe: Recipe;
+  beforeReset: Recipe | null;
+  undoReset: () => void;
+  imported: { path: string; warnings: string[] } | null;
   importError: string | null;
   /** 整份替换配方（replace / reset / 导入，含拖放导入）的次数；启动时从本机恢复不计。
    * 只在内存里，不写进保存的配方与导出的文件。配方面板据此重算列出的步骤 */
@@ -57,15 +60,21 @@ interface RecipeState {
 export const useRecipe = create<RecipeState>((set, get) => {
   const commit = (recipe: Recipe) => {
     persist(recipe);
-    set({ recipe });
+    set({ recipe, beforeReset: null });
   };
   /** 整份替换：保存并让 revision 加一 */
   const replaceAll = (recipe: Recipe) => {
     persist(recipe);
-    set({ recipe, revision: get().revision + 1, importError: null });
+    set({ recipe, imported: null, beforeReset: null, revision: get().revision + 1, importError: null });
   };
   return {
     recipe: loadSaved(),
+    beforeReset: null,
+    imported: null,
+    undoReset: () => {
+      const previous = get().beforeReset;
+      if (previous) replaceAll(previous);
+    },
     importError: null,
     revision: 0,
     updateModule: (id, patch) => {
@@ -79,7 +88,9 @@ export const useRecipe = create<RecipeState>((set, get) => {
     setFission: (n) => commit({ ...get().recipe, fission: clampFission(n) }),
 
     reset: () => {
+      const beforeReset = get().recipe;
       replaceAll(defaultRecipe());
+      set({ beforeReset });
       useLog.getState().add("info", "已恢复默认参数");
     },
 
@@ -90,6 +101,7 @@ export const useRecipe = create<RecipeState>((set, get) => {
         if (!file) return false;
         const loaded = await loadRecipeFile(file);
         replaceAll(normalizeRecipe(loaded.recipe));
+        set({ imported: { path: file, warnings: loaded.warnings } });
         log.add("info", `已导入配方：${fileName(file)}`);
         for (const warning of loaded.warnings) log.add("warn", `配方：${warning}`);
         return true;

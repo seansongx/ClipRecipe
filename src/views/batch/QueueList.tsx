@@ -39,6 +39,7 @@ import { usePreview } from "@/state/preview";
 import { useQueue, type QueueItem } from "@/state/queue";
 import { QueueToolsSubmenu } from "../tools/ToolMenus";
 import ToolRowProgress from "../tools/ToolRowProgress";
+import AttachmentReview from "./AttachmentReview";
 import MediaInfoDialog from "./MediaInfoDialog";
 import { requestRemove } from "./RemoveConfirm";
 
@@ -106,7 +107,8 @@ function selectRange(visible: QueueItem[], id: string, filtered: boolean) {
 function mediaSummary(item: QueueItem): string {
   if (item.offline) return item.path;
   const info = item.info;
-  if (!info) return item.probeError ?? "未读取媒体信息";
+  if (item.probeError) return item.probeError;
+  if (!info) return "未读取媒体信息";
   const v = info.video;
   const parts: string[] = [];
   if (v) {
@@ -256,6 +258,8 @@ const Row = memo(function Row({
   /** 拖动排序只在未筛选时可用 */
   draggable: boolean;
 }) {
+  const probing = useQueue((s) => s.probing.has(item.id));
+  const running = useQueue((s) => s.running);
   const { select, cancel } = useQueue.getState();
   const keys = useShortcutLabels();
   const isActive = item.state === "running" || item.state === "waiting";
@@ -397,6 +401,11 @@ const Row = memo(function Row({
           <Info /> 媒体信息
         </ContextMenuItem>
         <QueueToolsSubmenu />
+        {item.probeError && !item.offline && (
+          <ContextMenuItem disabled={!isTauri || probing || running} onClick={() => void useQueue.getState().retryProbe(item.id)}>
+            <RefreshCw /> {probing ? "正在读取…" : "重新读取媒体信息"}
+          </ContextMenuItem>
+        )}
         <SidecarSubmenu />
         <ContextMenuSeparator />
         <ContextMenuItem
@@ -636,6 +645,7 @@ export default function QueueList({ hovering, filter = "all" }: { hovering: bool
           </ul>
         </ScrollArea>
       )}
+      <AttachmentReview />
       {infoItem && (
         <MediaInfoDialog
           item={items.find((i) => i.id === infoItem.id) ?? infoItem}

@@ -20,6 +20,7 @@ export const TOOL_STATE_TONE: Record<ToolRunItem["state"], string> = {
 
 /** 如“处理中 42% · 第 1/2 步 · 3.1x”“完成 · 3 个输出”。 */
 export function toolItemStatus(item: ToolRunItem): string {
+  if (item.skipped) return "跳过 · 无可导出的字幕轨";
   let status = STATE_LABEL[item.state];
   if (item.state === "running") {
     status += ` ${item.percent.toFixed(0)}%`;

@@ -73,6 +73,14 @@ pub enum JobEvent {
         /// 全部输出文件（裂变时有多个；失败 / 取消时为已完成的那几个）
         outputs: Vec<String>,
     },
+    OutputStats {
+        task_id: String,
+        round: usize,
+        encoder: String,
+        software_fallback: bool,
+        input_bytes: u64,
+        output_bytes: Option<u64>,
+    },
     Progress {
         task_id: String,
         /// 整个任务（含全部裂变轮次）的进度，0～100

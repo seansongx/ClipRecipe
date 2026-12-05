@@ -71,6 +71,7 @@ export default function PreviewStage() {
   const view = useStage((s) => s.view);
   const time = useStage((s) => s.time);
   const timeFor = useStage((s) => s.timeFor);
+  const bypass = useStage((s) => s.bypassAdjust);
   const seeds = useStage((s) => s.seeds);
   const variant = useStage((s) => s.variant);
   const renderedKey = useStage((s) => s.key);
@@ -97,6 +98,7 @@ export default function PreviewStage() {
     time,
     seeds,
     variant,
+    bypass,
   );
   const ready = timeOwner !== null && timeOwner === timeFor;
   // 预览窗口打开时不渲染（后端只有一个预览槽，会取消窗口里的片段）；批量处理中暂停自动刷新（只留手动刷新）
@@ -161,6 +163,7 @@ export default function PreviewStage() {
           {item && <span className="min-w-0 shrink-[999] truncate text-muted-foreground">{sourceSpec(item)}</span>}
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {view === "effect" && recipe.modules["pipe.adjust"]?.enabled && <Button size="sm" variant="outline" aria-pressed={bypass} onClick={() => useStage.setState({ bypassAdjust: !bypass })}>{bypass ? "恢复调色预览" : "同帧对比：暂时关闭调色"}</Button>}
           <ToggleGroup
             variant="segmented"
             size="sm"
@@ -255,6 +258,7 @@ export default function PreviewStage() {
           {running ? <span>批量处理中，自动刷新已暂停</span> : null}
         </p>
         <PreviewExclusions disabled={!usable} />
+        {view === "effect" && !!result?.details?.length && <details><summary>实际参数</summary><div className="max-h-24 overflow-auto break-all">{result.details.map((line, i) => <p key={i}>{line}</p>)}</div></details>}
         {view === "effect" &&
           result?.warnings.map((w, i) => (
             <p key={i} className="text-warning select-text">
@@ -273,6 +277,8 @@ function Variants({ count }: { count: number }) {
   const thumbsLoading = useStage((s) => s.thumbsLoading);
   const result = useStage((s) => s.result);
   const selected = Math.min(variant, count - 1);
+  const seed = useStage((s) => s.seeds[selected]);
+  const pinned = useQueue((s) => s.exportSeed);
   const aspect = result && result.width > 0 && result.height > 0 ? result.width / result.height : 16 / 9;
 
   return (
@@ -339,6 +345,9 @@ function Variants({ count }: { count: number }) {
         onClick={() => useStage.getState().shuffle()}
       >
         <Shuffle /> 换一组随机值
+      </Button>
+      <Button size="sm" variant="secondary" aria-pressed={pinned === seed} onClick={() => useQueue.setState({ exportSeed: pinned === seed ? null : seed })}>
+        {pinned === seed ? "取消固定种子" : "首轮使用此变体"}
       </Button>
     </aside>
   );

@@ -33,6 +33,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { Cdp, Page, sleep, waitForPage } from "./e2e-cdp.mjs";
+import { checkEditingPreviews, checkScaledQueue, checkNativeTray } from "./e2e-editing-previews.mjs";
 import { checkQueueControls } from "./e2e-queue-controls.mjs";
 import { checkToolboxFilters } from "./e2e-toolbox-filters.mjs";
 import { checkSilenceAudition } from "./e2e-silence-audition.mjs";
@@ -273,7 +274,10 @@ class Session {
       ...this.extraEnv,
       CLIPRECIPE_CONFIG_DIR: this.configDir,
       WEBVIEW2_USER_DATA_FOLDER: w(`webview-${this.label}`),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: [
+        `--remote-debugging-port=${port}`,
+        ...(["1.25", "1.5"].includes(process.env.CLIPRECIPE_TEST_SCALE) ? [`--force-device-scale-factor=${process.env.CLIPRECIPE_TEST_SCALE}`] : []),
+      ].join(" "),
       NO_PROXY,
       no_proxy: NO_PROXY,
       // tauri dev 也编译到独立目录，不与 cargo test 争用 target/debug（生产形态的程序已另存为 PROD_EXE）
@@ -2083,6 +2087,9 @@ async function debugPanelScenarios(s, media) {
   const FAKE = /示例视频|debug-sim-/;
   const inputsDir = w("batch-inputs");
   fs.mkdirSync(inputsDir, { recursive: true });
+  if (opt("--verify-tray")) await scenario(s, "Windows 原生托盘关闭与恢复", () => checkNativeTray(s));
+  await scenario(s, "高分屏布局、键盘与无障碍树", () => checkScaledQueue(s.page, ui, media));
+  await scenario(s, "编辑预检、变速及片头尾带声预览", () => checkEditingPreviews(s.page, ui, inputsDir, media));
   await scenario(s, "配方导入拒绝无关 JSON", () => checkRecipeImport(s.page, ui, inputsDir), { ipc: ["load_recipe_file"] });
   await scenario(s, "开始前预估与实际输出一致", () => checkBatchCounts(s.page, ui, inputsDir, media));
   await scenario(s, "离线队列连续重启、重新检测与目录找回", () => checkOfflineQueue(s, ui, inputsDir, media));

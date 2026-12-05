@@ -18,6 +18,8 @@ test("队列操作", async (t) => {
       if (startError) throw new Error(startError);
       return new Promise((resolve) => { acceptStart = resolve; });
     }
+    if (command === "find_sidecars") return [{ subtitle: null, cover: "auto.png" }];
+    if (command === "probe_media") return { video: null, subtitles: [], audio: [] };
     if (command === "cancel_task") return acknowledgeCancel;
     if (command === "cancel_shutdown" && rejectShutdownCancel) throw new Error("取消请求失败");
   }, { shouldMockEvents: true });
@@ -31,6 +33,39 @@ test("队列操作", async (t) => {
   const { handleRunFinished, useShutdown, folderToOpen } = await server.ssrLoadModule("/src/state/finish.ts");
   const { DEFAULT_SETTINGS } = await server.ssrLoadModule("/src/lib/backend.ts");
   const settings = { ...DEFAULT_SETTINGS, sound: false, openOutput: false };
+
+  await t.test("水印区域在画面边缘按源像素裁剪和对齐", async () => {
+    const { clipRegion } = await server.ssrLoadModule("/src/components/RegionPicker.tsx");
+    const frame = { width: 100, height: 100 };
+    const width = (x, width) => clipRegion({ x, y: 0, width, height: 20 }, frame, true).width;
+    assert.ok(width(0, 7) < 8);
+    assert.equal(width(0, 8), 8);
+    assert.equal(width(93, 30), 8);
+    assert.equal(width(96, 20), 4);
+    assert.equal(width(101, 20), 0);
+  });
+
+  await t.test("重载逐项保留原值，取消与扫描期间重新关联均安全", async () => {
+    const queue = useQueue.getState();
+    queue.addImported({ items: [{ path: "sidecar.mp4", subtitle: "manual.srt", cover: null }], skipped: 0, errors: [] });
+    const id = useQueue.getState().items[0].id;
+    await queue.reloadSidecars();
+    assert.deepEqual(useQueue.getState().attachmentChanges.map((c) => [c.kind, c.before, c.after]),
+      [["subtitle", "manual.srt", null], ["cover", null, "auto.png"]]);
+    queue.finishReload([]);
+    assert.equal(useQueue.getState().items[0].subtitle, "manual.srt");
+    await queue.reloadSidecars();
+    const changes = useQueue.getState().attachmentChanges;
+    queue.setAttachment([id], "subtitle", "updated.srt");
+    queue.finishReload(changes);
+    const row = useQueue.getState().items[0];
+    assert.equal(row.subtitle, "updated.srt");
+    assert.equal(row.cover, "auto.png");
+    await queue.retryProbe(id);
+    const { planBatch } = await server.ssrLoadModule("/src/state/queue.ts");
+    assert.equal(planBatch(useQueue.getState().items, false).unreadable, 1);
+    useQueue.setState({ items: [] });
+  });
 
   await t.test("启动尚未返回时移除等待项，后端确认前保留条目", async () => {
     useSettings.setState({ settings: { ...settings, deleteSource: true } });

@@ -79,6 +79,16 @@ function roundRect(r: Rect, bounds: { width: number; height: number }): Rect {
   };
 }
 
+/** 去水印的 YUV 区域与后端 clamp_region 相同，左上角、宽高均向下对齐到偶数。 */
+export function clipRegion(r: Rect, bounds: { width: number; height: number }, evenPixels = false): Rect {
+  const clipped = roundRect(r, bounds);
+  if (!evenPixels) return clipped;
+  const even = (n: number) => n - n % 2;
+  const x = even(clipped.x);
+  const y = even(clipped.y);
+  return { x, y, width: even(clipped.x + clipped.width - x), height: even(clipped.y + clipped.height - y) };
+}
+
 type Corner = "nw" | "ne" | "sw" | "se";
 const CORNERS: Corner[] = ["nw", "ne", "sw", "se"];
 
@@ -288,13 +298,15 @@ function FrameDialog({
   hint,
   onClose,
   onConfirm,
+  validate,
   onClear,
   children,
 }: {
   title: string;
   hint: string;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: (frame: VideoFrame) => void;
+  validate?: (frame: VideoFrame) => string | null;
   onClear?: () => void;
   children: (frame: VideoFrame) => ReactNode;
 }) {
@@ -304,6 +316,7 @@ function FrameDialog({
   const [time, setTime] = useState(() => Math.min(1, duration / 2));
   const { frame, loading, error } = useVideoFrame(item, time);
 
+  const invalid = frame && validate?.(frame);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
@@ -344,6 +357,7 @@ function FrameDialog({
             </span>
           )}
         </div>
+        {invalid && <p role="alert" className="text-xs text-destructive">{invalid}</p>}
         <DialogFooter className="items-center sm:justify-start">
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{hint}</span>
           {onClear && (
@@ -354,7 +368,7 @@ function FrameDialog({
           <Button variant="outline" size="sm" onClick={onClose}>
             取消
           </Button>
-          <Button size="sm" onClick={onConfirm} disabled={!frame}>
+          <Button size="sm" onClick={() => frame && onConfirm(frame)} disabled={!frame || !!invalid}>
             确定
           </Button>
         </DialogFooter>
@@ -400,6 +414,8 @@ export default function RegionPicker({
   value,
   onChange,
   max = 1,
+  minSize = MIN_SIZE,
+  evenPixels = false,
   aspect,
   label = "在画面上框选",
   disabled = false,
@@ -410,6 +426,8 @@ export default function RegionPicker({
   onChange: (rects: Rect[]) => void;
   /** 最多几个矩形，默认 1 */
   max?: number;
+  minSize?: number;
+  evenPixels?: boolean;
   /** 锁定宽高比（宽 / 高），如 4/3；不传则自由 */
   aspect?: number;
   /** 按钮文字 */
@@ -436,11 +454,18 @@ export default function RegionPicker({
       {open && (
         <FrameDialog
           title="框选区域"
-          hint={`拖拽画出区域（最多 ${max} 个），拖动可移动，拖四角可调整大小。坐标为源视频像素。`}
+          hint={`拖拽画出区域（最多 ${max} 个），拖动可移动，拖四角可调整大小。最小 ${minSize}×${minSize} 源像素。`}
           onClose={() => setOpen(false)}
           onClear={() => setDraft([])}
-          onConfirm={() => {
-            onChange(draft.filter((r) => r.width >= MIN_SIZE && r.height >= MIN_SIZE));
+          validate={(frame) => {
+            const invalid = draft.findIndex((r) => {
+              const clipped = clipRegion(r, frame, evenPixels);
+              return clipped.width < minSize || clipped.height < minSize;
+            });
+            return invalid < 0 ? null : `区域 ${invalid + 1} 在画面内不足 ${minSize}×${minSize} 像素，请调整或清空。`;
+          }}
+          onConfirm={(frame) => {
+            onChange(draft.map((r) => clipRegion(r, frame, evenPixels)));
             setOpen(false);
           }}
         >

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { isTauri, mediaUrl, releasePreviewFile } from "@/lib/backend";
-import { analyzeSilence, cancelSilencePreview, renderSilenceSample, type SilenceReport } from "@/lib/tools";
+import { allowMediaFile, isTauri, mediaUrl, releasePreviewFile } from "@/lib/backend";
+import { analyzeVideoCuts, analyzeSilence, cancelSilencePreview, renderSilenceSample, type SilenceReport } from "@/lib/tools";
 import { useSelectedVideo } from "@/state/selection";
 import { useSettings } from "@/state/settings";
 import type { RemoveSilenceParams } from "@/features/tools/remove-silence";
 
 let nextRequest = 0;
+export const nextAnalysisRequest = () => ++nextRequest;
 const seconds = (value: number) => Number(value.toFixed(2));
 
 export default function SilenceAudition({ params }: { params: RemoveSilenceParams }) {
@@ -36,7 +37,7 @@ function Analysis({ path, name, params, stale, onAnalyze }: {
   useEffect(() => () => { if (player) releasePreviewFile(player.file); }, [player]);
 
   async function generate(kind: "分析" | "原片" | "处理后") {
-    const id = ++nextRequest;
+    const id = nextAnalysisRequest();
     request.current = id;
     setBusy(kind === "分析" ? "正在分析第一条音轨…" : "正在生成试听…");
     setMessage("");
@@ -102,4 +103,59 @@ function Analysis({ path, name, params, stale, onAnalyze }: {
       </> : <p role="status">没有需要处理的静音。</p>)}
     </section>
   );
+}
+
+export function CutReview({ tool, params }: { tool: string; params: Record<string, unknown> }) {
+  const item = useSelectedVideo()?.item;
+  if (!item) return <p className="text-xs">选择队列中的视频以查看切点。</p>;
+  return <CutReport key={JSON.stringify([tool, params, item.path])} tool={tool} params={params} path={item.path}
+    fps={item.info?.video?.fps ?? 0} name={item.name} />;
+}
+
+function CutReport({ tool, params, path, fps, name }: { tool: string; params: Record<string, unknown>; path: string; fps: number; name: string }) {
+  const [report, setReport] = useState<SilenceReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [index, setIndex] = useState<number | null>(null);
+  const request = useRef<number | null>(null);
+  const mute = useSettings((s) => s.settings.mutePreview);
+  const split = tool === "tool.split";
+  useEffect(() => () => {
+    if (request.current !== null) void cancelSilencePreview(request.current).catch(() => {});
+    request.current = null;
+  }, []);
+  async function analyze() {
+    const id = nextAnalysisRequest();
+    request.current = id;
+    setBusy(true); setError(""); setReport(null); setIndex(null);
+    try {
+      const result = await analyzeVideoCuts(id, path, tool, params);
+      if (id === request.current && result.intervals.length) await allowMediaFile(path);
+      if (id === request.current) setReport(result);
+    } catch (e) { if (id === request.current) setError(String(e)); }
+    finally { if (id === request.current) { setBusy(false); request.current = null; } }
+  }
+  const interval = index !== null && report?.intervals[index];
+  return <section className="space-y-2 text-xs">
+    <p className="break-all">当前视频：{name}</p>
+    <Button size="sm" variant="outline" disabled={!isTauri || busy} onClick={() => void analyze()}>分析切点</Button>
+    {busy && <Button size="sm" variant="ghost" onClick={() => {
+      if (request.current !== null) void cancelSilencePreview(request.current).catch(() => {});
+      request.current = null; setBusy(false);
+    }}>取消分析</Button>}
+    {error && <p role="alert">{error}</p>}
+    {report && <>
+      <p role="status">{split ? `预计输出 ${report.intervals.length} 段` : `预计移除 ${report.intervals.length} 段，节省 ${seconds(report.duration - report.outputDuration)} 秒`}
+        {split && !!params.lossless && "；无损分割的实际边界取决于关键帧。"}
+        {!split && report.outputDuration === 0 && "；移除后无剩余画面，当前参数无法导出。"}</p>
+      <div className="max-h-40 overflow-auto">{report.intervals.map((r,i) => (
+        <Button key={i} size="sm" variant={index === i ? "secondary" : "ghost"} className="flex" onClick={() => setIndex(i)}>
+          {split ? "输出" : "移除"} {i+1} · {seconds(r.start)}–{seconds(r.end)} 秒
+          {fps > 0 && ` · 约 ${Math.round(r.start * fps)}–${Math.round(r.end * fps)} 帧`}
+        </Button>
+      ))}</div>
+      {interval && <video key={index} className="max-h-44 w-full" controls autoPlay muted={mute} aria-label="切点原片与同期声音"
+        src={mediaUrl(path) + "#t=" + Math.max(0, interval.start - .5) + "," + Math.min(report.duration, interval.end + .5)} />}
+    </>}
+  </section>;
 }

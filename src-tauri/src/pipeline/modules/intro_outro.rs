@@ -134,6 +134,19 @@ impl IntroOutroParams {
         }
         let intro = intro.map(|p| Self::add_clip(ctx, &p, "片头")).transpose()?;
         let outro = outro.map(|p| Self::add_clip(ctx, &p, "片尾")).transpose()?;
+        if ctx.preview {
+            if let Some(clip) = &intro {
+                ctx.preview_details
+                    .push(format!("片头 {:.2} 秒", clip.duration));
+            }
+            if let Some(clip) = &outro {
+                ctx.preview_details.push(format!(
+                    "片尾从 {:.2} 秒开始，时长 {:.2} 秒",
+                    ctx.stream.duration + intro.as_ref().map_or(0.0, |c| c.duration),
+                    clip.duration
+                ));
+            }
+        }
         if intro.is_some() || outro.is_some() {
             Self::concat(ctx, intro, outro);
         }
@@ -316,6 +329,10 @@ impl PipelineModule for IntroOutroParams {
 
     fn enabled(&self) -> bool {
         self.enabled
+    }
+
+    fn preview_seekable(&self) -> bool {
+        false
     }
 
     fn apply(&self, ctx: &mut BuildContext) -> Result<(), String> {

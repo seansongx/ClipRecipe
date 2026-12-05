@@ -113,7 +113,7 @@ function SpeedForm({ value, onChange }: ModuleFormProps<SpeedParams>) {
           <span className="text-xs text-muted-foreground">秒</span>
         </div>
       </ParamField>
-      <p className="pt-1 text-xs text-muted-foreground">变速不支持即时预览。</p>
+      <p className="pt-1 text-xs text-muted-foreground">点击该步骤的预览按钮，可核对各段倍率、时长并试听当前变调设置。</p>
     </>
   );
 }

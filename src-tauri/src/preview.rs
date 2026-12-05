@@ -162,7 +162,9 @@ pub fn preview_recipe(recipe: &Recipe, only_module: Option<&str>) -> Result<Reci
             if !MODULE_IDS.contains(&id) {
                 return Err(format!("未知模块：{id}"));
             }
-            if PREVIEW_EXCLUDED.contains(&id) && id != "pipe.bgm" {
+            if PREVIEW_EXCLUDED.contains(&id)
+                && !matches!(id, "pipe.bgm" | "pipe.speed" | "pipe.intro-outro")
+            {
                 return Err("该模块不支持预览".into());
             }
             for other in MODULE_IDS {
@@ -214,6 +216,7 @@ pub struct PreviewResult {
     pub seed: u64,
     /// 参与预览的模块
     pub modules: Vec<String>,
+    pub details: Vec<String>,
     pub warnings: Vec<String>,
     /// 模块画在画面上的东西所在的区域（如水印），供界面直接在画面上操作；没有时为空
     pub regions: Vec<PreviewRegion>,
@@ -345,6 +348,7 @@ pub fn render_preview(
         height,
         seed,
         modules,
+        details: built.preview_details,
         warnings: built.warnings,
         regions: built.preview_regions,
     })

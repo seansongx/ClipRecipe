@@ -14,6 +14,7 @@ import {
 } from "../lib/backend";
 import { PIPELINE_MODULES, TOOLS } from "../features/registry";
 import { renderToolPreview, type ToolParams } from "../lib/tools";
+import type { SpeedParams } from "../features/pipeline/speed";
 import type { QueueItem } from "./queue";
 import { useRecipe } from "./recipe";
 import { getSelectedVideo } from "./selection";
@@ -31,6 +32,8 @@ export type PreviewStatus = "idle" | "rendering" | "ready" | "error";
 
 interface PreviewState {
   open: boolean;
+  samplePitch: boolean | null;
+  auditionPitch: (pitch: boolean) => void;
   mode: PreviewMode;
   item: QueueItem | null;
   number: number;
@@ -78,12 +81,16 @@ export function stepName(id: string): string {
 }
 
 export const usePreview = create<PreviewState>((set, get) => {
+  let sampleSeed = Math.floor(Math.random() * 2 ** 32);
   const render = async () => {
     const { item, number, mode, start, duration } = get();
     if (!item || mode.kind === "source") return;
     const current = ++generation;
     set({ status: "rendering", percent: 0, error: null });
     try {
+      const recipe = useRecipe.getState().recipe;
+      const pitch = get().samplePitch;
+      const speedParams = { ...(recipe.modules["pipe.speed"] as SpeedParams), changePitch: pitch ?? false };
       const result =
         mode.kind === "tool"
           ? await renderToolPreview({
@@ -100,7 +107,8 @@ export const usePreview = create<PreviewState>((set, get) => {
           : await renderPreview({
               path: item.path,
               info: item.info,
-              recipe: useRecipe.getState().recipe,
+              seed: sampleSeed,
+              recipe: mode.moduleId === "pipe.speed" && pitch !== null ? { ...recipe, modules: { ...recipe.modules, "pipe.speed": speedParams } } : recipe,
               settings: useSettings.getState().settings,
               onlyModule: mode.moduleId,
               output: mode.moduleId === "pipe.bgm"
@@ -128,6 +136,8 @@ export const usePreview = create<PreviewState>((set, get) => {
 
   return {
     open: false,
+    samplePitch: null,
+    auditionPitch: (pitch) => { set({ samplePitch: pitch }); void render(); },
     mode: { kind: "pipeline", moduleId: null },
     item: null,
     number: 1,
@@ -140,6 +150,8 @@ export const usePreview = create<PreviewState>((set, get) => {
     duration: DEFAULT_PREVIEW_SECONDS,
 
     previewPipeline: (moduleId) => {
+      sampleSeed = Math.floor(Math.random() * 2 ** 32);
+      set({ samplePitch: null });
       const selected = getSelectedVideo();
       if (!selected) {
         set({
@@ -224,7 +236,7 @@ export const usePreview = create<PreviewState>((set, get) => {
       void render();
     },
 
-    rerender: () => void render(),
+    rerender: () => { sampleSeed = Math.floor(Math.random() * 2 ** 32); void render(); },
 
     close: () => {
       generation++;

@@ -132,6 +132,33 @@ fn run_with_broken_hardware(codec: VideoCodec, expected_codec: &str) {
     assert!(fallbacks[0].contains(encoder.name()), "{fallbacks:?}");
     // 开始提示：第 1 轮先用硬件、再用软件；第 2 轮直接用软件
     let software = VideoEncoder::software(codec).name();
+    let stats: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            JobEvent::OutputStats {
+                round,
+                encoder,
+                software_fallback,
+                input_bytes,
+                output_bytes,
+                ..
+            } => Some((
+                *round,
+                encoder.as_str(),
+                *software_fallback,
+                *input_bytes,
+                *output_bytes,
+            )),
+            _ => None,
+        })
+        .collect();
+    for (i, output) in outputs.iter().enumerate() {
+        let (round, name, fallback, original, encoded) = stats[i];
+        assert_eq!(round, i + 1);
+        assert_eq!(name, software);
+        assert!(fallback && original > 0);
+        assert_eq!(encoded, Some(std::fs::metadata(output).unwrap().len()));
+    }
     let starts: Vec<&&str> = logs.iter().filter(|m| m.starts_with("开始：")).collect();
     assert_eq!(starts.len(), 3, "{starts:#?}");
     assert!(starts[0].contains("第 1/2 次裂变") && starts[0].contains(encoder.name()));

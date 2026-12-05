@@ -259,7 +259,10 @@ export interface TaskSpec {
   cover?: string | null;
 }
 
+export interface OutputStats { round: number; encoder: string; softwareFallback: boolean; inputBytes: number; outputBytes: number | null }
+
 export type JobEvent =
+  | ({ type: "outputStats"; taskId: string } & OutputStats)
   | {
       type: "taskState";
       taskId: string;
@@ -417,6 +420,7 @@ export interface SidecarOptions {
 
 export const importPaths = (paths: string[], recursive: boolean, sidecars?: SidecarOptions) =>
   call<ImportResult>("import_paths", { paths, recursive, sidecars: sidecars ?? null });
+export const invalidNamePatterns = (text: string) => call<string[]>("invalid_name_patterns", { text });
 export const probeMedia = (path: string) => call<MediaInfo>("probe_media", { path });
 
 export const loadSettings = () => call<Settings>("load_settings");
@@ -505,6 +509,7 @@ export interface PreviewRegion {
 }
 
 export interface PreviewResult {
+  details: string[];
   /** 预览文件（mp4 / jpg），用 mediaUrl() 转成可显示的地址 */
   path: string;
   duration: number;

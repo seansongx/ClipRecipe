@@ -85,7 +85,7 @@ impl SplitParams {
         }
     }
 
-    fn scene_detect(&self) -> SceneDetect {
+    pub(crate) fn scene_detect(&self) -> SceneDetect {
         SceneDetect {
             threshold: self.scene_threshold,
             min_gap: self.min_segment_seconds,

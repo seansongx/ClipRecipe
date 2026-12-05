@@ -46,6 +46,8 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return invoke<T>(command, args);
 }
 
+export interface ToolPlanRow { label: string; inputs: string[]; notes: string[] }
+export const previewToolPlan = (request: StartToolRequest) => call<ToolPlanRow[]>("preview_tool_plan", { request });
 export const startTool = (request: StartToolRequest) => call<StartToolResponse>("start_tool", { request });
 export const stopTool = () => call<void>("stop_tool");
 export const cancelToolItem = (id: string) => call<boolean>("cancel_tool_item", { id });
@@ -57,6 +59,8 @@ export interface SilenceReport {
   intervals: { start: number; end: number }[];
 }
 
+export const analyzeVideoCuts = (request: number, path: string, tool: string, params: ToolParams) =>
+  call<SilenceReport>("analyze_video_cuts", { request, path, tool, params });
 export const analyzeSilence = (request: number, path: string, params: ToolParams) =>
   call<SilenceReport>("analyze_silence", { request, path, params });
 export const renderSilenceSample = (request: number, path: string, sample: {

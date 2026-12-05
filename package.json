@@ -6,6 +6,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "start": "tauri dev",
     "dev": "vite",
     "build": "node scripts/typecheck.mjs && vite build",
     "preview": "vite preview",

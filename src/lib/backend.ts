@@ -509,6 +509,7 @@ export interface PreviewRegion {
 }
 
 export interface PreviewResult {
+  originalSample?: string;
   details: string[];
   /** 预览文件（mp4 / jpg），用 mediaUrl() 转成可显示的地址 */
   path: string;

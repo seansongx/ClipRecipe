@@ -157,5 +157,6 @@ export default defineTool<VolumePitchParams>({
     pitchSemitones: 0,
   },
   inputs: VIDEO_INPUTS,
+  preview: true,
   Form: VolumePitchForm,
 });

@@ -58,6 +58,18 @@ export async function checkEditingPreviews(page, ui, dir, media) {
         assert.ok(preview.details.length >= 2);
       } finally { await cmd("release_preview_file", { path: preview.path }); }
     }
+    await ui.openTool(page, "音量音调");
+    await page.click({ selector: "[data-tool-workspace] button", text: "预览" });
+    const audio = (label) => page.waitFor(label, (label) => {
+      const player = document.querySelector(`audio[aria-label="${label}"]`);
+      return player?.readyState >= 2 && Number.isFinite(player.duration) ? player.duration : 0;
+    }, [label]);
+    const processed = await audio("第一条音轨处理后");
+    await page.click({ selector: "[role=dialog] button", text: "A 原声" });
+    assert.ok(Math.abs(await audio("第一条音轨原声") - processed) < 0.1);
+    await page.evaluate(async () => (await import("/src/state/preview.ts")).usePreview.getState().close());
+    await ui.openTool(page, "视频倒放");
+    await page.waitFor("显示样片画面缓存", () => document.querySelector("[data-tool-workspace] [role=status]")?.textContent.includes("画面缓存约"));
   } finally {
     await ui.nav(page, "batch", "视频队列");
   }

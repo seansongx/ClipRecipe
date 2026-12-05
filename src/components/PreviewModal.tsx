@@ -7,6 +7,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { formatDuration } from "@/lib/format";
+import { mediaUrl } from "@/lib/backend";
+import ChoiceGroup from "@/components/ChoiceGroup";
 import { moduleName, stepName, usePreview } from "@/state/preview";
 import { useRecipe } from "@/state/recipe";
 import { useSettings } from "@/state/settings";
@@ -47,6 +49,8 @@ function PreviewDialog() {
       <div className={`grid ${audition ? "min-h-28" : "min-h-[320px]"} place-items-center overflow-hidden rounded-lg bg-media`}>
         {status === "ready" && url && (audition ? (
           <AuditionPlayer key={url} url={url} initiallyMuted={mutePreview} />
+        ) : result?.originalSample && mode.kind === "tool" ? (
+          <AudioComparison key={url} original={mediaUrl(result.originalSample)} processed={url} muted={mutePreview} />
         ) : (
           <video key={url} src={url} controls autoPlay loop={pipeline} muted={mutePreview} className="max-h-[65vh] w-full" />
         ))}
@@ -104,11 +108,20 @@ function PreviewDialog() {
   );
 }
 
-function AuditionPlayer({ url, initiallyMuted }: { url: string; initiallyMuted: boolean }) {
+function AudioComparison({ original, processed, muted }: { original: string; processed: string; muted: boolean }) {
+  const [side, setSide] = useState<"a" | "b">("b");
+  return <div className="flex flex-col items-center gap-3 p-3">
+    <ChoiceGroup label="第一条音轨对比" value={side} onChange={setSide}
+      options={[{ value: "a", label: "A 原声" }, { value: "b", label: "B 处理后" }]} />
+    <AuditionPlayer key={side} url={side === "a" ? original : processed} initiallyMuted={muted} label={side === "a" ? "第一条音轨原声" : "第一条音轨处理后"} />
+  </div>;
+}
+
+function AuditionPlayer({ url, initiallyMuted, label = "背景音混音试听" }: { url: string; initiallyMuted: boolean; label?: string }) {
   const [muted, setMuted] = useState(initiallyMuted);
   return (
     <div className="flex w-full flex-col items-center gap-2 p-3">
-      <audio src={url} aria-label="背景音混音试听" controls autoPlay loop muted={muted}
+      <audio src={url} aria-label={label} controls autoPlay loop muted={muted}
         onVolumeChange={(e) => setMuted(e.currentTarget.muted)} />
       {muted && (
         <Button variant="secondary" size="sm" onClick={() => setMuted(false)}>仅本次取消静音</Button>

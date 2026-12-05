@@ -34,6 +34,17 @@ test("队列操作", async (t) => {
   const { DEFAULT_SETTINGS } = await server.ssrLoadModule("/src/lib/backend.ts");
   const settings = { ...DEFAULT_SETTINGS, sound: false, openOutput: false };
 
+  await t.test("倒放缓存随帧率、像素深度和实际片长变化", async () => {
+    const { reverseBuffer } = await server.ssrLoadModule("/src/features/tools/reverse.tsx");
+    const video = { width: 3840, height: 2160, fps: 60, pixFmt: "yuv420p" };
+    const sample = { duration: 2, video };
+    assert.equal(reverseBuffer(sample, 1).bytes, 3840 * 2160 * 1.5 * 60);
+    assert.equal(reverseBuffer(sample, 3).frames, 120);
+    assert.equal(reverseBuffer({ ...sample, video: { ...video, pixFmt: "p010le" } }, 1).bytes, 3840 * 2160 * 3 * 60);
+    assert.equal(reverseBuffer({ ...sample, video: { ...video, fps: 0, pixFmt: "unknown" } }, 1).assumed, true);
+    assert.equal(reverseBuffer(null, 1), null);
+  });
+
   await t.test("水印区域在画面边缘按源像素裁剪和对齐", async () => {
     const { clipRegion } = await server.ssrLoadModule("/src/components/RegionPicker.tsx");
     const frame = { width: 100, height: 100 };

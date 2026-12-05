@@ -207,6 +207,8 @@ pub struct PreviewSpec {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_sample: Option<String>,
     /// 生成的文件（mp4 或 jpg），位于预览目录
     pub path: String,
     /// 片段时长（秒）；单帧为 0
@@ -342,6 +344,7 @@ pub fn render_preview(
         PreviewOutput::Frame { .. } => 0.0,
     };
     Ok(PreviewResult {
+        original_sample: None,
         path: output.to_string_lossy().into_owned(),
         duration,
         width,

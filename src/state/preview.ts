@@ -63,11 +63,16 @@ interface PreviewState {
 export const DEFAULT_PREVIEW_SECONDS = 5;
 
 let generation = 0;
-let ownedFile: string | null = null;
+let ownedSample: PreviewResult | null = null;
+
+function releaseSample(sample: PreviewResult) {
+  releasePreviewFile(sample.path);
+  if (sample.originalSample) releasePreviewFile(sample.originalSample);
+}
 
 function releaseOwned() {
-  if (ownedFile) releasePreviewFile(ownedFile);
-  ownedFile = null;
+  if (ownedSample) releaseSample(ownedSample);
+  ownedSample = null;
 }
 
 export function moduleName(id: string | null): string {
@@ -118,11 +123,11 @@ export const usePreview = create<PreviewState>((set, get) => {
               subtitle: mode.moduleId === "pipe.bgm" ? null : item.subtitle,
             });
       if (current !== generation || !get().open) {
-        releasePreviewFile(result.path);
+        releaseSample(result);
         return;
       }
       releaseOwned();
-      ownedFile = result.path;
+      ownedSample = result;
       set({ status: "ready", result, url: mediaUrl(result.path), percent: 100 });
     } catch (e) {
       if (current !== generation) return;

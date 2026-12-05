@@ -52,6 +52,10 @@ fn previewable_tools_render_a_short_low_res_clip() {
     let previews = PreviewDir::under(&dir.join("preview"), 1);
     for (tool, params) in [
         ("tool.camera-move", json!({})),
+        (
+            "tool.volume-pitch",
+            json!({"volumeMode":"gain","gainDb":-12}),
+        ),
         ("tool.progress-bar", json!({})),
         (
             "tool.freeze-play",
@@ -95,6 +99,14 @@ fn previewable_tools_render_a_short_low_res_clip() {
             "{tool}：进度不倒退"
         );
         assert_eq!(percents.last().copied(), Some(100.0));
+        if tool == "tool.volume-pitch" {
+            let baseline = Path::new(result.original_sample.as_deref().unwrap());
+            let original = probe(&paths, baseline);
+            assert_close(original.duration, result.duration, 0.05, "A/B 等时长");
+            assert_eq!(original.audio.len(), 1);
+            assert_eq!(probe(&paths, file).audio.len(), 1);
+            previews.release(baseline).unwrap();
+        }
         previews.release(file).unwrap();
     }
     assert!(all_files(&dir.join("tmp")).is_empty(), "临时文件已清理");

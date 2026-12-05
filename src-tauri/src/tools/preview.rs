@@ -301,8 +301,20 @@ pub fn render_tool_preview(
         .and_then(|i| i.video.as_ref())
         .map(|v| v.display_size())
         .unwrap_or((0, 0));
+    // A/B 两路都从同一段、同一条音轨生成。工作目录释放前保留原声片段。
+    let original_sample = if spec.tool == super::volume_pitch::ID {
+        let baseline = dir.new_file("original", "mp4")?;
+        if let Err(error) = fsutil::move_file(&clip, &baseline) {
+            let _ = std::fs::remove_file(&output);
+            return Err(format!("无法保存原声片段：{error}").into());
+        }
+        Some(baseline.to_string_lossy().into_owned())
+    } else {
+        None
+    };
     on_progress(100.0);
     Ok(PreviewResult {
+        original_sample,
         path: output.to_string_lossy().into_owned(),
         duration: probed.map_or(duration, |i| i.duration),
         width,

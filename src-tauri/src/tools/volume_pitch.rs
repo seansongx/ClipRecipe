@@ -287,6 +287,10 @@ pub fn apply_args(
 }
 
 impl Tool for VolumePitchParams {
+    fn supports_preview(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> &'static str {
         ID
     }

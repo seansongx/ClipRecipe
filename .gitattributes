@@ -1,3 +1,5 @@
 # 要在 Linux / macOS 上直接执行的脚本，在 Windows 检出时也保持 LF
 # （core.autocrlf=true 会把它们转成 CRLF，传到服务器后 sh 会因为行尾的回车符报错）。
 *.sh text eol=lf
+# 服务器上执行的部署脚本（deploy-entry 没有扩展名，上面那条管不到）
+deploy/site/* text eol=lf

@@ -33,14 +33,22 @@ GitHub Release 是备用线路（程序在 xiaofany.com 连不上时读 Release 
 ## 官网与安装脚本
 
 [`website/`](../website/) 是 `cliprecipe.xiaofany.com` 的内容：一页下载说明和 macOS 的 `install.sh`。main 分支上 `website/` 有改动时
-[`.github/workflows/deploy-site.yml`](../.github/workflows/deploy-site.yml) 用 rsync 同步到官网服务器，再检查线上的首页与 `install.sh`；
-没有配置下面的 Secret 时只给出提示后跳过。安装脚本由 [`.github/workflows/install-scripts.yml`](../.github/workflows/install-scripts.yml)
+[`.github/workflows/deploy-site.yml`](../.github/workflows/deploy-site.yml) 发布官网，做法与服务器上其他项目相同：
+
+1. 把 `website/` 打成只含文件的镜像（[`deploy/site/Dockerfile`](../deploy/site/Dockerfile)），推到阿里云 ACR 个人版（`seansongx/cliprecipe-site`），
+   标签是提交哈希的前 12 位；
+2. 用部署密钥 SSH 到服务器的 `deploy` 用户。这把密钥被限定为 `deploy-gate cliprecipe`，只能执行 `deploy <版本号> <镜像摘要>`，
+   开不了 shell，也不能传文件；ACR 凭据经标准输入传过去，只用于这次拉取；
+3. 服务器上的 [`release.sh`](../deploy/site/release.sh) 按摘要从 ACR 内网地址拉镜像，把文件解到站点目录的 `releases/<版本>/`，
+   再把 `current` 链接切过去（Caddy 的站点根目录是 `current`，不用重载），保留最近 5 个版本；
+4. 回到 Actions 检查线上的首页与 `install.sh` 与本次提交一致。
+
+没有配置下面的变量和 Secret 时只给出提示后跳过。回滚在服务器上执行 `sudo -u deploy bash /opt/cliprecipe/bin/release.sh rollback`。
+安装脚本由 [`.github/workflows/install-scripts.yml`](../.github/workflows/install-scripts.yml)
 在 macOS runner 上离线测试（假的分发平台与假 dmg：正常安装、覆盖安装、校验值错误、目录不可写、尚未发布）。
 
-官网首次上线要做的（只做一次）：把域名 `cliprecipe.xiaofany.com` 解析到服务器并配好站点目录与证书，`install.sh` 要以
-`text/plain` 返回；在服务器上建一个只能同步该目录的部署用户，然后设置仓库 Secret `SITE_DEPLOY_HOST`、`SITE_DEPLOY_USER`、
-`SITE_DEPLOY_SSH_KEY`（没有口令的 OpenSSH 私钥全文）、`SITE_DEPLOY_KNOWN_HOSTS`（服务器的主机公钥记录）；端口不是 22 时设置变量
-`SITE_DEPLOY_PORT`。做法与录播宝的官网相同。
+服务器端的发布脚本和镜像仓库地址由 [`deploy/site/install.sh`](../deploy/site/install.sh) 装到 `/opt/cliprecipe/bin`（归 root，Actions 改不了），
+`deploy/site/` 下的脚本改了以后要重新执行一次。首次配置、需要的仓库变量与 Secret（`ACR_*`、`DEPLOY_*`）和运维命令都写在它开头的说明里。
 
 ## 首次配置（只做一次）
 

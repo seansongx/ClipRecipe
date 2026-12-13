@@ -1,10 +1,10 @@
-# 把 website/ 同步到官网服务器（cliprecipe.xiaofany.com）。
+# 发布官网（cliprecipe.xiaofany.com）：把 website/ 打成只含文件的镜像推到阿里云 ACR，再经 SSH 让服务器按摘要拉取并切换到新版本。
 #
-# 只在 main 分支 website/ 有改动时或手动运行，不响应 PR。部署用的钥匙在服务器上被限定为只能同步网站目录。
+# 只在 main 分支 website/ 有改动时或手动运行，不响应 PR。部署密钥属于服务器上的 deploy 用户，被 command= 限定为
+# deploy-gate，只能执行「deploy <版本号> <镜像摘要>」；发布脚本和镜像仓库地址由 deploy/site/install.sh 装在服务器上，
+# 这里换不了。ACR 凭据只在发布时经 SSH 的标准输入传过去，用完即弃，不保存在服务器上。
 #
-# 需要的 Secret：SITE_DEPLOY_HOST、SITE_DEPLOY_USER、SITE_DEPLOY_SSH_KEY、SITE_DEPLOY_KNOWN_HOSTS；
-# 可选变量：SITE_DEPLOY_PORT（默认 22）、SITE_URL（默认 https://cliprecipe.xiaofany.com）。
-# 没有配置 Secret 时只输出提示，任务照常成功。
+# 需要的变量和 Secret 见 deploy/site/install.sh 开头的说明。没有配置 Secret 时（例如 fork）只输出提示，任务照常成功。
 
 name: Deploy website
 
@@ -13,6 +13,7 @@ on:
     branches: [main]
     paths:
       - "website/**"
+      - "deploy/site/Dockerfile"
       - ".github/workflows/deploy-site.yml"
   workflow_dispatch:
 
@@ -31,22 +32,25 @@ jobs:
     timeout-minutes: 15
     env:
       SITE_URL: ${{ vars.SITE_URL || 'https://cliprecipe.xiaofany.com' }}
+      ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+      ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
+      ACR_REPOSITORY: ${{ vars.ACR_REPOSITORY || 'cliprecipe-site' }}
     steps:
       - name: Check configuration
         id: config
         env:
-          DEPLOY_HOST: ${{ secrets.SITE_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.SITE_DEPLOY_USER }}
-          SSH_KEY: ${{ secrets.SITE_DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.SITE_DEPLOY_KNOWN_HOSTS }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
-          missing=""
-          [[ -n "$DEPLOY_HOST" ]] || missing="$missing SITE_DEPLOY_HOST"
-          [[ -n "$DEPLOY_USER" ]] || missing="$missing SITE_DEPLOY_USER"
-          [[ -n "$SSH_KEY" ]] || missing="$missing SITE_DEPLOY_SSH_KEY"
-          [[ -n "$KNOWN_HOSTS" ]] || missing="$missing SITE_DEPLOY_KNOWN_HOSTS"
-          if [[ -n "$missing" ]]; then
-            echo "::notice title=跳过官网部署::未配置 Secret:${missing}。"
+          missing=()
+          for name in ACR_REGISTRY ACR_NAMESPACE ACR_USERNAME ACR_PASSWORD DEPLOY_HOST DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::notice title=跳过官网部署::未配置变量或 Secret：${missing[*]}。"
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -65,45 +69,63 @@ jobs:
           done
           bash -n website/install.sh
 
+      # 版本号用提交哈希的前 12 位：同一提交重跑得到同一个版本号，服务器会另起一个目录名
+      - name: Build and push image
+        id: image
+        if: steps.config.outputs.ready == 'true'
+        env:
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+        run: |
+          version="${GITHUB_SHA::12}"
+          image="$ACR_REGISTRY/$ACR_NAMESPACE/$ACR_REPOSITORY:$version"
+          printf '%s' "$ACR_PASSWORD" | docker login "$ACR_REGISTRY" --username "$ACR_USERNAME" --password-stdin
+          docker build --platform linux/amd64 -f deploy/site/Dockerfile -t "$image" website
+          # 摘要取自 push 的输出（「<标签>: digest: sha256:… size: …」），就是仓库里这个标签对应的清单
+          digest="$(docker push "$image" | tee /dev/stderr | sed -n 's/.*digest: \(sha256:[a-f0-9]\{64\}\).*/\1/p' | tail -n 1)"
+          docker logout "$ACR_REGISTRY"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::没拿到镜像摘要：$digest"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Configure SSH
         if: steps.config.outputs.ready == 'true'
         env:
-          DEPLOY_HOST: ${{ secrets.SITE_DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ vars.SITE_DEPLOY_PORT || '22' }}
-          SSH_KEY: ${{ secrets.SITE_DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.SITE_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
-          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::变量 SITE_DEPLOY_PORT 不是有效端口：$DEPLOY_PORT"; exit 1; }
+          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::变量 DEPLOY_PORT 不是有效端口：$DEPLOY_PORT"; exit 1; }
           install -d -m 700 ~/.ssh
           # 在 Windows 上生成或复制的值可能带 \r，ssh 会因此认不出私钥或主机记录
-          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/site_deploy_key
-          chmod 600 ~/.ssh/site_deploy_key
-          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/site_known_hosts
-          chmod 600 ~/.ssh/site_known_hosts
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/deploy_known_hosts
+          chmod 600 ~/.ssh/deploy_known_hosts
           # 连接前先核对，失败时直接指出是哪一项配错了
-          ssh-keygen -y -f ~/.ssh/site_deploy_key > /dev/null \
-            || { echo "::error::SITE_DEPLOY_SSH_KEY 不是可用的私钥（需要完整的 OpenSSH 私钥文件内容，且没有密码）"; exit 1; }
-          echo "SITE_DEPLOY_KNOWN_HOSTS 中的主机密钥："
-          ssh-keygen -lf ~/.ssh/site_known_hosts || echo "（无法解析：每行应为「主机 类型 公钥」）"
+          ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null \
+            || { echo "::error::DEPLOY_SSH_KEY 不是可用的私钥（需要完整的 OpenSSH 私钥文件内容，且没有密码）"; exit 1; }
           host="$DEPLOY_HOST"; [[ "$DEPLOY_PORT" == 22 ]] || host="[$DEPLOY_HOST]:$DEPLOY_PORT"
-          ssh-keygen -F "$host" -f ~/.ssh/site_known_hosts > /dev/null \
-            || { echo "::error::SITE_DEPLOY_KNOWN_HOSTS 里没有与 SITE_DEPLOY_HOST 对应的记录：每行开头的主机名要与 SITE_DEPLOY_HOST 完全一致（IP 对 IP、域名对域名；端口不是 22 时写成 [主机]:端口）"; exit 1; }
+          ssh-keygen -F "$host" -f ~/.ssh/deploy_known_hosts > /dev/null \
+            || { echo "::error::DEPLOY_KNOWN_HOSTS 里没有与 DEPLOY_HOST 对应的记录：每行开头的主机名要与 DEPLOY_HOST 完全一致（端口不是 22 时写成 [主机]:端口）"; exit 1; }
 
-      # 服务器端把路径限定在网站目录，这里的目标 "./" 就是该目录。
-      # --checksum 只传内容变化的文件；--delay-updates 先传到临时文件，全部传完再一起换上。
-      - name: Sync website
+      # 只传版本号和镜像摘要（按摘要固定，标签被覆盖也不影响）；服务器用自己的脚本和 ACR 内网地址拉取
+      - name: Deploy
         if: steps.config.outputs.ready == 'true'
         env:
-          DEPLOY_HOST: ${{ secrets.SITE_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.SITE_DEPLOY_USER }}
-          DEPLOY_PORT: ${{ vars.SITE_DEPLOY_PORT || '22' }}
+          VERSION: ${{ steps.image.outputs.version }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
         run: |
-          rsync -rlz --checksum --delete --delay-updates --chmod=D755,F644 -p \
-            --exclude='.*' \
-            -e "ssh -i $HOME/.ssh/site_deploy_key -p $DEPLOY_PORT -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/site_known_hosts -o ConnectTimeout=20" \
-            --itemize-changes \
-            website/ "$DEPLOY_USER@$DEPLOY_HOST:./"
+          printf '%s\n%s\n' "$ACR_USERNAME" "$ACR_PASSWORD" \
+            | ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
+                -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/deploy_known_hosts" \
+                -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+                "deploy@$DEPLOY_HOST" "deploy $VERSION $DIGEST"
 
       - name: Check live site
         if: steps.config.outputs.ready == 'true'
@@ -121,3 +143,9 @@ jobs:
           }
           check / "鲁ICP备17049248号-1" "text/html"
           check /install.sh "cliprecipe.xiaofany.com/install.sh" "text/plain"
+          # 线上文件与本次提交逐字节一致（内容检查之外，确认确实切到了新版本）
+          for f in index.html install.sh; do
+            path="/$f"; [[ "$f" == index.html ]] && path=/
+            curl -fsS -m 20 "$SITE_URL$path" | cmp -s - "website/$f" \
+              || { echo "::error::$SITE_URL$path 与本次提交的 website/$f 不一致"; exit 1; }
+          done

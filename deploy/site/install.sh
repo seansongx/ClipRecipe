@@ -14,12 +14,12 @@
 #
 # 在服务器上做的事（都可以重复执行）：
 #   - /opt/cliprecipe：归 deploy，放发布锁；/opt/cliprecipe/bin 放发布脚本和镜像仓库地址，归 root，deploy 只能执行不能改
-#   - 站点目录 /www/wwwroot/cliprecipe.xiaofany.com：归 deploy，各版本在 releases/<版本>/，current 链接指向线上版本。
+#   - 站点目录 /opt/cliprecipe/site：归 deploy，各版本在 releases/<版本>/，current 链接指向线上版本。
 #     第一次执行时把目录里原有的网站文件复制成 releases/initial 并让 current 指向它，改 Caddy 时网站不中断
 # 脚本改了以后要重新执行一次，Actions 不会更新它们。
 #
 # Caddy（/opt/caddy/conf/Caddyfile，不在本仓库）里这个站点的根目录要指向 current：
-#   root * /www/wwwroot/cliprecipe.xiaofany.com/current
+#   root * /opt/cliprecipe/site/current
 # Caddy 容器把站点目录原样只读挂载在同一路径，current 是相对链接，在容器里也能解析。
 #
 # 发布流程：main 上 website/ 有改动 → GitHub Actions（.github/workflows/deploy-site.yml）把 website/ 打成镜像推到 ACR
@@ -34,13 +34,12 @@
 #
 # 运维（在服务器上以 root 登录后，用 deploy 的身份执行，免得留下 root 所有的文件）：
 #   sudo -u deploy bash /opt/cliprecipe/bin/release.sh rollback   # 切回上一个版本
-#   readlink /www/wwwroot/cliprecipe.xiaofany.com/current          # 线上是哪个版本
+#   readlink /opt/cliprecipe/site/current          # 线上是哪个版本
 # 作废部署密钥：删掉 /home/deploy/.ssh/authorized_keys 里 deploy-gate cliprecipe 那一行。
 
 set -Eeuo pipefail
 
 APP=cliprecipe
-SITE=cliprecipe.xiaofany.com
 FILES=(deploy-entry release.sh install.sh)
 
 # ---------------- 本机：打包脚本，传到服务器执行 ----------------
@@ -60,7 +59,7 @@ REPO="$2"
 PUBKEY="$(base64 -d <<< "${3:-}")"
 SRC="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 APP_HOME="/opt/$APP"
-SITE_ROOT="/www/wwwroot/$SITE"
+SITE_ROOT="$APP_HOME/site"
 
 fail() {
     printf '安装失败：%s\n' "$*" >&2

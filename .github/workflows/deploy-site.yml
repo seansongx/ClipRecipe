@@ -80,7 +80,8 @@ jobs:
           version="${GITHUB_SHA::12}"
           image="$ACR_REGISTRY/$ACR_NAMESPACE/$ACR_REPOSITORY:$version"
           printf '%s' "$ACR_PASSWORD" | docker login "$ACR_REGISTRY" --username "$ACR_USERNAME" --password-stdin
-          docker build --platform linux/amd64 -f deploy/site/Dockerfile -t "$image" website
+          # 不附带构建记录：Docker 29 起默认会带上，镜像就成了多份清单
+          docker build --platform linux/amd64 --provenance=false -f deploy/site/Dockerfile -t "$image" website
           # 摘要取自 push 的输出（「<标签>: digest: sha256:… size: …」），就是仓库里这个标签对应的清单
           digest="$(docker push "$image" | tee /dev/stderr | sed -n 's/.*digest: \(sha256:[a-f0-9]\{64\}\).*/\1/p' | tail -n 1)"
           docker logout "$ACR_REGISTRY"

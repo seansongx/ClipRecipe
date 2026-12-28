@@ -125,7 +125,7 @@ impl MediaInfo {
         }
         let total = self.bit_rate.or_else(|| {
             (self.duration > 0.0 && self.size > 0)
-                .then(|| (self.size as f64 * 8.0 / self.duration) as u64)
+                .then_some((self.size as f64 * 8.0 / self.duration) as u64)
         })?;
         let audio: u64 = self.audio.iter().filter_map(|a| a.bit_rate).sum();
         total.checked_sub(audio).filter(|r| *r > 0)

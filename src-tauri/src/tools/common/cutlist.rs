@@ -185,7 +185,7 @@ impl SourceFormat {
         let text = video.fps_text.trim();
         let parsed = text.split_once('/').and_then(|(n, d)| {
             let (n, d): (f64, f64) = (n.trim().parse().ok()?, d.trim().parse().ok()?);
-            (n > 0.0 && d > 0.0).then(|| n / d)
+            (n > 0.0 && d > 0.0).then_some(n / d)
         });
         let fps = parsed
             .or_else(|| (video.fps.is_finite() && video.fps > 0.0).then_some(video.fps))

@@ -38,5 +38,5 @@
 - **发布**：见 [RELEASING.md](../RELEASING.md)。`.github/workflows/ci.yml`（前端检查；Windows、Linux 与 macOS 上 fmt / clippy / test）、
   `.github/workflows/release.yml`（`v*` tag → 检查版本 / CHANGELOG / 公钥 → 草稿 Release → `tauri-apps/tauri-action@v1` 逐个平台打包签名上传 →
   检查 `latest.json`）、`.github/workflows/publish-xiaofany.yml`（Release 发布后 → `scripts/xiaofany-manifest.mjs` 生成清单 →
-  `scripts/publish-xiaofany.mjs` 上传到 xiaofany.com → 核对版本接口与升级接口）。`bundle.targets` 为 `nsis`、`appimage`、`deb`、`dmg`（每个平台只打本平台的格式；macOS 的 dmg 由 `release.yml` 的 `build-macos` 任务单独打包上传，见 RELEASING.md）；NSIS 语言为简体中文与英文、
+  `xf release` 上传到 xiaofany.com → 核对版本接口与升级接口）。`bundle.targets` 为 `nsis`、`appimage`、`deb`、`dmg`（每个平台只打本平台的格式；macOS 的 dmg 由 `release.yml` 的 `build-macos` 任务单独打包上传，见 RELEASING.md）；NSIS 语言为简体中文与英文、
   安装到当前用户。版本号的同步与检查：`scripts/release.mjs`（`npm run release:version` / `release:check`）。

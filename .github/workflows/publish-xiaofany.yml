@@ -1,7 +1,8 @@
 # 发布到 xiaofany.com：GitHub Release 人工发布后，把同一批文件发布到 xiaofany.com（R2 + 下载接口 + 应用内更新接口），
 # GitHub Release 登记为备用线路。也可以手动运行，但只用于已经正式发布的 Release（草稿在 GitHub 上的下载地址是 404，
-# 备用线路会失效），草稿一律拒绝。发布脚本 scripts/publish-xiaofany.mjs 拷自 xiaofany.com 仓库。
-# 没有 Secret RELEASE_TOKEN 时（例如 fork）给出 notice 后跳过。流程见 docs/RELEASING.md。
+# 备用线路会失效），草稿一律拒绝。用 xiaofany.com 的命令行工具 xf 发布，每次装最新版。
+# 仓库里不存 Token：xf 用 GitHub 签发的身份换一个临时的，只有在 xiaofany.com 上允许过的仓库能换到，所以 fork 里不运行。
+# 流程见 docs/RELEASING.md。
 name: Publish to xiaofany.com
 
 on:
@@ -15,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write # 向 xiaofany.com 证明是这个仓库
 
 concurrency:
   group: publish-xiaofany-${{ github.event.release.tag_name || inputs.tag }}
@@ -22,6 +24,7 @@ concurrency:
 
 jobs:
   publish:
+    if: github.repository == 'seansongx/ClipRecipe'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -30,21 +33,8 @@ jobs:
       RELEASE_API: https://xiaofany.com
       RELEASE_SLUG: cliprecipe
     steps:
-      - name: 检查 RELEASE_TOKEN
-        id: token
-        env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-        run: |
-          if [ -z "$RELEASE_TOKEN" ]; then
-            echo "::notice::没有设置 Secret RELEASE_TOKEN，跳过发布到 xiaofany.com。"
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: 检查 tag 与 Release 状态
         id: release
-        if: steps.token.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -64,20 +54,20 @@ jobs:
             echo "channel=stable" >> "$GITHUB_OUTPUT"
           fi
 
-      # 检出这个 tag：清单规则、发布脚本与 CHANGELOG 都以发布的那个提交为准
+      # 检出这个 tag：清单规则与 CHANGELOG 都以发布的那个提交为准
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.token.outputs.enabled == 'true'
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
           persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.token.outputs.enabled == 'true'
         with:
           node-version: 22
 
+      - name: 安装 xf
+        run: npm install --global @xiaofany/xf@latest --@xiaofany:registry=https://xiaofany.com/npm/
+
       - name: 下载 Release 上的文件
-        if: steps.token.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -85,15 +75,12 @@ jobs:
           ls -l "$RUNNER_TEMP/dist"
 
       - name: 生成发布清单
-        if: steps.token.outputs.enabled == 'true'
         run: |
           node scripts/xiaofany-manifest.mjs --dir "$RUNNER_TEMP/dist" --tag "$TAG" \
             --upstream-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
 
       - name: 发布
-        if: steps.token.outputs.enabled == 'true'
         env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           CHANNEL: ${{ steps.release.outputs.channel }}
         run: |
           # 更新说明：CHANGELOG 里这个版本的小节（不带 Release 页面上的下载说明）
@@ -101,7 +88,7 @@ jobs:
           # 必须写成 --notes=…：说明通常以「- 」开头，分开写会被当成另一个选项。
           # --skip-existing：版本已发布时视为成功（重跑安全）；--force：覆盖上次中途失败留下的草稿。
           # 续传记录含预签名上传地址，放在工作区外，不上传为 artifact。
-          node scripts/publish-xiaofany.mjs \
+          xf release \
             --manifest "$RUNNER_TEMP/dist/xiaofany-release.json" \
             --channel "$CHANNEL" "--notes=$(cat "$RUNNER_TEMP/notes.md")" \
             --skip-existing --force \
@@ -110,7 +97,6 @@ jobs:
       # 发布后核对：版本接口的版本号；Tauri 升级接口对旧版本返回这个版本，签名与 Release 上的 .sig 一致，
       # 下载地址的文件名也对得上（接口有 60 秒缓存，重试几次）。
       - name: 核对
-        if: steps.token.outputs.enabled == 'true'
         env:
           CHANNEL: ${{ steps.release.outputs.channel }}
         run: |

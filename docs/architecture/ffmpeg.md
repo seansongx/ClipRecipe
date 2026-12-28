@@ -33,7 +33,7 @@
   （一小时内其它进程的临时目录保留）。未经校验的文件不会出现在版本目录中，也就不会被找到、执行。删除（`remove_managed_ffmpeg`）
   先改名再删除：正在使用的程序在 Windows 上无法改名，因此不会删掉一半；处理或下载进行中时拒绝。下载与删除同一时间只允许一个。
 - **网络**（`net.rs`，检查更新共用）：只发普通 GET，`User-Agent: ClipRecipe`，不带任何用户标识；正式构建只允许 HTTPS
-  （ureq `https_only`，跳转到 http 也拒绝）；代理按环境变量 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`，`NO_PROXY` 中的主机与本机地址直连
+  （ureq `https_only`，跳转到 http 也拒绝）；代理按环境变量 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`，`NO_PROXY` 中的主机与本机地址直连，只支持 HTTP 代理（设置的是 SOCKS 时直连）
   （此前检查更新不读代理，现在两者一致）；连接超时 15 秒，30 秒收不到任何数据判定卡住并换下一个地址。取消在两次读取之间生效，
   网络卡住时最多等到读取超时。
 - **新依赖**：`sha2`、`flate2`（此前已是间接依赖）、`tar`（`default-features = false`，只用其读取器，不用 `unpack`）；

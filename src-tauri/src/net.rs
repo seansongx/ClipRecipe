@@ -2,8 +2,8 @@
 //!
 //! **代理**：按惯例读取环境变量——`https://` 用 `HTTPS_PROXY`（再退到 `ALL_PROXY`），`http://` 用 `HTTP_PROXY`
 //! （再退到 `ALL_PROXY`），大小写均可；`NO_PROXY` 中列出的主机（`*`、精确主机名、`.example.com` / `example.com`
-//! 后缀）直连；本机地址（localhost、127.x、::1）总是直连。只支持 HTTP 代理（ureq 未启用 SOCKS），
-//! 代理地址无法识别时直连。Windows 的“系统代理”（Internet 选项）不读取。
+//! 后缀）直连；本机地址（localhost、127.x、::1）总是直连。只支持 HTTP 代理，
+//! 其他种类（如 SOCKS）和无法识别的地址直连。Windows 的“系统代理”（Internet 选项）不读取。
 //!
 //! 请求只带固定的 `User-Agent: ClipRecipe`，不带任何用户或设备标识。
 
@@ -98,20 +98,25 @@ pub fn proxy_for(url: &str, env: impl Fn(&str) -> Option<String>) -> Option<Stri
     specific.or_else(|| var("ALL_PROXY"))
 }
 
+/// 能用的代理：只认 HTTP 代理。SOCKS 不能交给 ureq：没有启用它的 SOCKS 功能时会 panic。
+fn http_proxy(address: &str) -> Option<ureq::Proxy> {
+    ureq::Proxy::new(address)
+        .ok()
+        .filter(|proxy| matches!(proxy.protocol(), ureq::ProxyProtocol::Http))
+}
+
 /// 为 `url` 建立客户端：代理（见模块说明）、超时、User-Agent。`https_only` 时拒绝跳转到 http。
 pub fn agent(url: &str, timeouts: Timeouts, https_only: bool) -> ureq::Agent {
-    let mut builder = ureq::AgentBuilder::new()
-        .timeout_connect(timeouts.connect)
-        .timeout_read(timeouts.read)
-        .timeout_write(timeouts.read)
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(timeouts.connect))
+        .timeout_per_read(Some(timeouts.read))
+        .timeout_per_write(Some(timeouts.read))
         .user_agent(USER_AGENT)
-        .https_only(https_only);
-    if let Some(proxy) = proxy_for(url, |name| std::env::var(name).ok()) {
-        if let Ok(proxy) = ureq::Proxy::new(proxy) {
-            builder = builder.proxy(proxy);
-        }
-    }
-    builder.build()
+        .https_only(https_only)
+        // 直连时也要写明：不写的话 ureq 自己读环境变量，规则与 proxy_for 不同
+        .proxy(proxy_for(url, |name| std::env::var(name).ok()).and_then(|p| http_proxy(&p)))
+        .build()
+        .into()
 }
 
 #[cfg(test)]
@@ -174,5 +179,15 @@ mod tests {
         let star = env(&[("HTTPS_PROXY", "http://p:1"), ("no_proxy", "*")]);
         assert_eq!(proxy_for("https://x.org", &star), None);
         assert_eq!(proxy_for("https://x.org", env(&[])), None);
+    }
+
+    #[test]
+    fn only_http_proxies_are_used() {
+        for address in ["http://127.0.0.1:7890", "http://u:p@proxy:1/", "proxy:8080"] {
+            assert!(http_proxy(address).is_some(), "{address}");
+        }
+        for address in ["socks5://127.0.0.1:7890", "https://proxy:1", "ftp://p:1"] {
+            assert!(http_proxy(address).is_none(), "{address}");
+        }
     }
 }

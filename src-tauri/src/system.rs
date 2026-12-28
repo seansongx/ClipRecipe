@@ -286,17 +286,18 @@ pub fn check_update(
 /// 最简单的 HTTPS GET：GitHub 要求带 User-Agent，这里只写程序名；10 秒超时；离线时返回错误。
 /// 代理按环境变量（`HTTPS_PROXY` / `NO_PROXY` 等），与下载 FFmpeg 相同，见 [`crate::net`]。
 pub fn http_get(url: &str) -> Result<String, String> {
-    let response = crate::net::agent(url, crate::net::Timeouts::SHORT, true)
+    let mut response = crate::net::agent(url, crate::net::Timeouts::SHORT, true)
         .get(url)
-        .set("Accept", "application/vnd.github+json")
+        .header("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| match e {
-            ureq::Error::Status(404, _) => "还没有发布任何版本".to_owned(),
-            ureq::Error::Status(code, _) => format!("服务器返回 {code}"),
-            ureq::Error::Transport(t) => format!("无法连接（{t}）"),
+            ureq::Error::StatusCode(404) => "还没有发布任何版本".to_owned(),
+            ureq::Error::StatusCode(code) => format!("服务器返回 {code}"),
+            e => format!("无法连接（{e}）"),
         })?;
     response
-        .into_string()
+        .body_mut()
+        .read_to_string()
         .map_err(|e| format!("读取响应失败：{e}"))
 }
 
@@ -315,6 +316,8 @@ pub enum InstallKind {
     Deb,
     /// Linux rpm
     Rpm,
+    /// Arch Linux 的 pacman 包（不发布）
+    Pacman,
     /// macOS 应用包（不发布）
     MacApp,
     /// 没有经过打包：开发版、`cargo run`、直接运行编译出的可执行文件
@@ -330,6 +333,7 @@ impl InstallKind {
             Some(BundleType::AppImage) => Self::AppImage,
             Some(BundleType::Deb) => Self::Deb,
             Some(BundleType::Rpm) => Self::Rpm,
+            Some(BundleType::Pacman) => Self::Pacman,
             Some(BundleType::App | BundleType::Dmg) => Self::MacApp,
             None => Self::Unbundled,
         }
@@ -359,9 +363,9 @@ pub fn manual_update_reason(kind: InstallKind, pubkey_ok: bool) -> Option<&'stat
             "macOS 版不支持程序内自动更新：退出程序后在终端重新执行安装命令 \
              curl -fsSL https://cliprecipe.xiaofany.com/install.sh | sh 即可更新，也可以到发布页下载 dmg",
         ),
-        InstallKind::Deb | InstallKind::Rpm => {
-            Some("deb / rpm 安装的版本请到发布页下载新的安装包（AppImage 版可以在程序内自动更新）")
-        }
+        InstallKind::Deb | InstallKind::Rpm | InstallKind::Pacman => Some(
+            "deb / rpm / pacman 安装的版本请到发布页下载新的安装包（AppImage 版可以在程序内自动更新）",
+        ),
         InstallKind::Unbundled => {
             Some("当前程序不是用安装包安装的（开发版或直接运行的可执行文件），不能在程序内自动更新")
         }
@@ -660,7 +664,7 @@ mod tests {
         for kind in [Nsis, Msi, AppImage] {
             assert_eq!(manual_update_reason(kind, true), None, "{kind:?}");
         }
-        for kind in [Deb, Rpm, MacApp, Unbundled] {
+        for kind in [Deb, Rpm, Pacman, MacApp, Unbundled] {
             assert!(manual_update_reason(kind, true).is_some(), "{kind:?}");
         }
         // macOS 的说明里给出安装命令（与 website/install.sh 开头写的一致）
@@ -668,7 +672,7 @@ mod tests {
             .unwrap()
             .contains("curl -fsSL https://cliprecipe.xiaofany.com/install.sh | sh"));
         // 没有公钥时一律回退，并说明是公钥的原因
-        for kind in [Nsis, Msi, AppImage, MacApp, Deb, Rpm, Unbundled] {
+        for kind in [Nsis, Msi, AppImage, MacApp, Deb, Rpm, Pacman, Unbundled] {
             assert!(manual_update_reason(kind, false).unwrap().contains("公钥"));
         }
         // 测试程序没有经过打包。macOS 上 Tauri 分辨不出是否打包，一律报告为应用包

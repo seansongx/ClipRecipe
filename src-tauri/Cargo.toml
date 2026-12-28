@@ -21,9 +21,9 @@ serde_json = "1"
 regex = "1"
 trash = "5"
 tauri-plugin-opener = "2"
-ureq = { version = "2", default-features = false, features = ["tls"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 # 应用内下载 FFmpeg：校验 npm 包（tgz）的 SHA-256，只解出其中一个可执行文件
-sha2 = "0.10"
+sha2 = "0.11"
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
 tauri-plugin-window-state = "2"
@@ -43,9 +43,10 @@ opt-level = "s"
 strip = true
 
 [target."cfg(windows)".dependencies]
+# windows 的版本要与 tauri、webview2-com 用的一致（窗口句柄、COM 接口是同一套类型），等它们升级后再升
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
-windows-version = "0.1"
+windows-version = "0.101"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

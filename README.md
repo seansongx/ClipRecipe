@@ -94,7 +94,7 @@ GitHub Release 里的 `latest.json`（必要时再查 `api.github.com` 的公开
 
 环境要求：
 
-- Node.js 20+
+- Node.js 22.12+
 - Rust（stable）与 [Tauri 2 的系统依赖](https://tauri.app/start/prerequisites/)（Windows 需要 MSVC 生成工具和 WebView2）
 - FFmpeg：开发时不必另装——`npm install` 会装上开发依赖 `@seankit/ffmpeg` / `@seankit/ffprobe`，调试构建与
   `cargo test` 找不到别的 FFmpeg 时自动使用 `node_modules` 里的这份（设置了 `CLIPRECIPE_FFMPEG` 或 `PATH` 里有时以它们为准）

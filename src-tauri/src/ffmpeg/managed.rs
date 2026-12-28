@@ -337,11 +337,15 @@ fn host_of(url: &str) -> String {
         .unwrap_or_else(|| url.to_owned())
 }
 
+/// ureq 把自己的超时包在 `io::Error` 里，种类是 `Other`，要取出来看。
 fn is_timeout(e: &std::io::Error) -> bool {
     matches!(
         e.kind(),
         std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-    )
+    ) || e
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<ureq::Error>())
+        .is_some_and(|inner| matches!(inner, ureq::Error::Timeout(_)))
 }
 
 /// 进度回报：合计字节、速度、节流（约每 100 毫秒一次）。
@@ -495,13 +499,11 @@ impl Installer<'_> {
             .get(url)
             .call()
             .map_err(|e| match e {
-                ureq::Error::Status(code, _) => format!("服务器返回 {code}"),
-                ureq::Error::Transport(t) => format!("无法连接（{t}）"),
+                ureq::Error::StatusCode(code) => format!("服务器返回 {code}"),
+                e => format!("无法连接（{e}）"),
             })?;
-        if let Some(length) = response
-            .header("Content-Length")
-            .and_then(|v| v.trim().parse::<u64>().ok())
-        {
+        let body = response.into_body();
+        if let Some(length) = body.content_length() {
             if length != entry.size {
                 return Err(format!(
                     "文件大小不符：服务器报告 {length} 字节，应为 {} 字节",
@@ -510,7 +512,7 @@ impl Installer<'_> {
                 .into());
             }
         }
-        let mut reader = response.into_reader();
+        let mut reader = body.into_reader();
         let mut file = File::create(dest).map_err(|e| format!("无法写入临时文件：{e}"))?;
         let mut hasher = Sha256::new();
         let mut received: u64 = 0;

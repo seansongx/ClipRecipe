@@ -455,7 +455,7 @@ impl UpdateFlow {
     }
 }
 
-/// 下载进度：累计字节数，并决定何时向界面报告（总大小已知时百分比每变 1 报告一次，未知时每 1 MiB 一次）。
+/// 下载进度：记下收到的字节数，并决定何时向界面报告（总大小已知时百分比每变 1 报告一次，未知时每 1 MiB 一次）。
 #[derive(Debug, Default)]
 pub struct DownloadProgress {
     pub downloaded: u64,
@@ -466,9 +466,9 @@ pub struct DownloadProgress {
 impl DownloadProgress {
     const UNKNOWN_STEP: u64 = 1 << 20;
 
-    /// 收到一块数据，返回是否应该报告。
-    pub fn add(&mut self, chunk: usize, total: Option<u64>) -> bool {
-        self.downloaded += chunk as u64;
+    /// 已经收到这么多，返回是否应该报告。换到备用地址时会从 0 重新算。
+    pub fn update(&mut self, downloaded: u64, total: Option<u64>) -> bool {
+        self.downloaded = downloaded;
         self.total = total.filter(|t| *t > 0);
         let step = match self.total {
             Some(total) => self.downloaded.min(total) * 100 / total,
@@ -505,6 +505,8 @@ mod tests {
                 format!("{REPO_URL}/releases/latest/download/latest.json").as_str(),
             ]
         );
+        // 没有它，改掉更新信息里的版本号就能让用户装回旧版本
+        assert_eq!(conf["plugins"]["updater"]["requireSignedVersion"], true);
     }
 
     #[test]
@@ -733,20 +735,21 @@ mod tests {
     #[test]
     fn download_progress_reports_sparingly() {
         let mut p = DownloadProgress::default();
-        assert!(p.add(10, Some(1000)), "第一块总要报告");
-        assert!(!p.add(5, Some(1000)), "仍是 1%");
-        assert!(p.add(5, Some(1000)));
+        assert!(p.update(10, Some(1000)), "第一块总要报告");
+        assert!(!p.update(15, Some(1000)), "仍是 1%");
+        assert!(p.update(20, Some(1000)));
         assert_eq!((p.downloaded, p.total), (20, Some(1000)));
-        let reports = (0..98).filter(|_| p.add(10, Some(1000))).count();
+        let reports = (3..=100).filter(|n| p.update(n * 10, Some(1000))).count();
         assert_eq!(reports, 98);
         assert_eq!(p.downloaded, 1000);
         // 超过声明的大小也不超过 100%
-        assert!(!p.add(10, Some(1000)));
+        assert!(!p.update(1010, Some(1000)));
+        assert!(p.update(0, None), "换地址后从头开始");
 
         let mut unknown = DownloadProgress::default();
-        assert!(unknown.add(1000, None));
-        assert!(!unknown.add(1000, Some(0)), "大小为 0 视为未知");
+        assert!(unknown.update(1000, None));
+        assert!(!unknown.update(2000, Some(0)), "大小为 0 视为未知");
         assert_eq!(unknown.total, None);
-        assert!(unknown.add(1 << 20, None));
+        assert!(unknown.update(1 << 20, None));
     }
 }

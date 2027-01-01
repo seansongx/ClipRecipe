@@ -8,9 +8,10 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use kit_update::{Found, Options};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -22,7 +23,6 @@ use crate::fsutil::has_extension;
 use crate::system::{
     self, Countdown, DownloadProgress, UpdateFlow, UpdateInfo, SHUTDOWN_COUNTDOWN_SECS,
 };
-use tauri_plugin_updater::{Update, UpdaterExt};
 
 const TRAY_ID: &str = "main-tray";
 const MAIN_WINDOW: &str = "main";
@@ -142,7 +142,7 @@ pub fn open_project_page(url: Option<String>) -> Result<(), String> {
 #[derive(Default)]
 pub struct UpdateState {
     flow: Mutex<UpdateFlow>,
-    pending: Mutex<Option<Update>>,
+    pending: Mutex<Option<Found>>,
     download: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
@@ -176,17 +176,20 @@ fn before_update_exit(app: &AppHandle) {
     super::preview::cleanup(app);
 }
 
-/// 用更新插件检查更新（`tauri.conf.json` 的 `plugins.updater.endpoints`：先 xiaofany.com 的升级接口，再 GitHub 的
-/// `latest.json`）。插件按顺序查：连不上或返回非 2xx 时查下一个，返回 204（没有更新）时就此为止。
-async fn check_with_updater(app: &AppHandle) -> Result<Option<Update>, String> {
+/// 更新地址在 `tauri.conf.json` 的 `plugins.updater.endpoints`：先 xiaofany.com 的升级接口，再 GitHub 的 `latest.json`。
+/// 检查和下载都按这个顺序试，见 `kit_update`。
+fn update_options(app: &AppHandle) -> Result<Options, kit_update::Error> {
+    let mut options = Options::from_config(app)?;
     let exit_app = app.clone();
-    app.updater_builder()
-        .on_before_exit(move || before_update_exit(&exit_app))
-        .build()
-        .map_err(|e| e.to_string())?
-        .check()
-        .await
-        .map_err(|e| e.to_string())
+    options.customize = Some(Arc::new(move |builder| {
+        let app = exit_app.clone();
+        builder.on_before_exit(move || before_update_exit(&app))
+    }));
+    Ok(options)
+}
+
+async fn check_with_updater(app: &AppHandle) -> Result<Option<Found>, kit_update::Error> {
+    kit_update::check(app, &update_options(app)?).await
 }
 
 /// 检查更新（离线时返回错误，前端静默或提示）。
@@ -210,12 +213,12 @@ pub async fn check_update(
         match check_with_updater(&app).await {
             Ok(found) => {
                 let info = match &found {
-                    Some(update) => UpdateInfo {
+                    Some(found) => UpdateInfo {
                         current: current.clone(),
-                        latest: update.version.clone(),
+                        latest: found.version().to_owned(),
                         newer: true,
-                        url: system::release_page(&update.version),
-                        notes: system::clean_notes(update.body.as_deref()),
+                        url: system::release_page(found.version()),
+                        notes: system::clean_notes(Some(found.notes())),
                         auto: true,
                         manual_reason: None,
                     },
@@ -261,7 +264,8 @@ pub fn install_update(app: AppHandle, state: State<'_, UpdateState>) -> Result<(
     if busy(&app)? {
         return Err("正在处理视频，请等全部任务结束后再更新".into());
     }
-    let update = lock(&state.pending)
+    let options = update_options(&app).map_err(|e| e.to_string())?;
+    let found = lock(&state.pending)
         .clone()
         .ok_or("没有可以安装的更新，请先检查更新")?;
     lock(&state.flow).start_download()?;
@@ -272,28 +276,24 @@ pub fn install_update(app: AppHandle, state: State<'_, UpdateState>) -> Result<(
         let state = app.state::<UpdateState>();
         let mut progress = DownloadProgress::default();
         let progress_app = app.clone();
-        let result = update
-            .download(
-                |chunk, total| {
-                    if progress.add(chunk, total) {
-                        let _ = progress_app.emit(
-                            "update-progress",
-                            UpdateProgress {
-                                downloaded: progress.downloaded,
-                                total: progress.total,
-                            },
-                        );
-                    }
-                },
-                || {},
-            )
-            .await;
+        let result = kit_update::download(&app, &options, &found, |now| {
+            if progress.update(now.downloaded, now.total) {
+                let _ = progress_app.emit(
+                    "update-progress",
+                    UpdateProgress {
+                        downloaded: progress.downloaded,
+                        total: progress.total,
+                    },
+                );
+            }
+        })
+        .await;
         // 已被取消：不再安装
         if !lock(&state.flow).download_finished(result.is_ok()) {
             return;
         }
-        let bytes = match result {
-            Ok(bytes) => bytes,
+        let package = match result {
+            Ok(package) => package,
             Err(e) => {
                 let _ = app.emit("update-failed", format!("下载更新失败：{e}"));
                 return;
@@ -301,14 +301,14 @@ pub fn install_update(app: AppHandle, state: State<'_, UpdateState>) -> Result<(
         };
         let _ = app.emit("update-installing", ());
         // Windows：启动安装程序后由插件结束本进程，安装完成后安装程序重新打开 ClipRecipe
-        match update.install(bytes) {
+        match found.install(&package) {
             Ok(()) => {
                 before_update_exit(&app);
                 app.restart();
             }
             Err(e) => {
                 lock(&state.flow).install_failed();
-                let _ = app.emit("update-failed", format!("安装更新失败：{e}"));
+                let _ = app.emit("update-failed", e.to_string());
             }
         }
     });

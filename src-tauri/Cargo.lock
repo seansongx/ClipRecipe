@@ -473,6 +473,7 @@ name = "cliprecipe"
 version = "0.2.0"
 dependencies = [
  "flate2",
+ "kit-update",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -1938,6 +1939,19 @@ checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
 dependencies = [
  "bitflags",
  "serde",
+]
+
+[[package]]
+name = "kit-update"
+version = "0.1.0"
+source = "git+https://github.com/seansongx/desktop-kit?rev=7176fcb56de15d3f974f718cade2f2152a0e1473#7176fcb56de15d3f974f718cade2f2152a0e1473"
+dependencies = [
+ "base64 0.23.1",
+ "log",
+ "minisign-verify",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-updater",
 ]
 
 [[package]]

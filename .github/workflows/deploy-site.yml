@@ -1,10 +1,10 @@
 # 发布官网（cliprecipe.xiaofany.com）：把 website/ 打成只含文件的镜像推到阿里云 ACR，再经 SSH 让服务器按摘要拉取并切换到新版本。
 #
 # 只在 main 分支 website/ 有改动时或手动运行，不响应 PR。部署密钥属于服务器上的 deploy 用户，被 command= 限定为
-# deploy-gate，只能执行「deploy <版本号> <镜像摘要>」；发布脚本和镜像仓库地址由 deploy/site/install.sh 装在服务器上，
-# 这里换不了。ACR 凭据只在发布时经 SSH 的标准输入传过去，用完即弃，不保存在服务器上。
+# deploy-gate，只能执行「deploy <版本号> <镜像摘要>」；发布脚本和镜像仓库地址装在服务器上，
+# 这里换不了（见 docs/RELEASING.md）。ACR 凭据只在发布时经 SSH 的标准输入传过去，用完即弃，不保存在服务器上。
 #
-# 需要的变量和 Secret 见 deploy/site/install.sh 开头的说明。没有配置 Secret 时（例如 fork）只输出提示，任务照常成功。
+# 需要的变量和 Secret 见 docs/RELEASING.md「官网与安装脚本」。没有配置 Secret 时（例如 fork）只输出提示，任务照常成功。
 
 name: Deploy website
 

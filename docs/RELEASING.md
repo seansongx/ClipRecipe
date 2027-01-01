@@ -39,7 +39,7 @@ GitHub Release 是备用线路（程序在 xiaofany.com 连不上时读 Release 
    标签是提交哈希的前 12 位；
 2. 用部署密钥 SSH 到服务器的 `deploy` 用户。这把密钥被限定为 `deploy-gate cliprecipe`，只能执行 `deploy <版本号> <镜像摘要>`，
    开不了 shell，也不能传文件；ACR 凭据经标准输入传过去，只用于这次拉取；
-3. 服务器上的 [`release.sh`](../deploy/site/release.sh) 按摘要从 ACR 内网地址拉镜像，把文件解到站点目录的 `releases/<版本>/`，
+3. 服务器上的 `release.sh` 按摘要从 ACR 内网地址拉镜像，把文件解到站点目录的 `releases/<版本>/`，
    再把 `current` 链接切过去（Caddy 的站点根目录是 `current`，不用重载），保留最近 5 个版本；
 4. 回到 Actions 检查线上的首页与 `install.sh` 与本次提交一致。
 
@@ -47,8 +47,15 @@ GitHub Release 是备用线路（程序在 xiaofany.com 连不上时读 Release 
 安装脚本由 [`.github/workflows/install-scripts.yml`](../.github/workflows/install-scripts.yml)
 在 macOS runner 上离线测试（假的分发平台与假 dmg：正常安装、覆盖安装、校验值错误、目录不可写、尚未发布）。
 
-服务器端的发布脚本和镜像仓库地址由 [`deploy/site/install.sh`](../deploy/site/install.sh) 装到 `/opt/cliprecipe/bin`（归 root，Actions 改不了），
-`deploy/site/` 下的脚本改了以后要重新执行一次。首次配置、需要的仓库变量与 Secret（`ACR_*`、`DEPLOY_*`）和运维命令都写在它开头的说明里。
+服务器端的发布脚本和镜像仓库地址在 `/opt/cliprecipe/bin`（归 root，Actions 改不了），由 xiaofany.com 仓库（私有）的 `deploy/app-site/` 安装，
+和录播宝共用一份，要改就改那里，改完重新安装。
+
+仓库里要配置的：
+
+- 变量：`ACR_REGISTRY`（ACR 公网地址，不带 `-vpc`）、`ACR_NAMESPACE`；可选 `ACR_REPOSITORY`（默认 `cliprecipe-site`）、
+  `DEPLOY_PORT`（默认 22）、`SITE_URL`（默认 `https://cliprecipe.xiaofany.com`）。
+- Secret：`ACR_USERNAME`、`ACR_PASSWORD`、`DEPLOY_HOST`、`DEPLOY_SSH_KEY`（部署私钥）、
+  `DEPLOY_KNOWN_HOSTS`（服务器的主机公钥记录，每行“主机 类型 公钥”）。
 
 ## 首次配置（只做一次）
 

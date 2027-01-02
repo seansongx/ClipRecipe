@@ -34,6 +34,9 @@
   安装完成后安装程序重新打开 ClipRecipe；AppImage 替换文件后 `AppHandle::restart`。失败时事件 `update-failed`。
   `cancel_update` 中止下载任务（安装开始后不能取消）。状态流转 `system::UpdateFlow`（空闲 → 可安装 → 下载中 → 安装中；取消或下载失败回到
   可安装，安装失败回到可安装；下载中再次检查不替换待装更新）有单元测试。
+- **手动覆盖安装**（Windows）：双击安装包时，装着旧版本或同一版本就直接装到原来的目录，只显示进度，装好后打开；剪方开着时先问要不要关闭。
+  第一次安装、装着更新的版本时照常一页页来。脚本由 `src-tauri/build.rs` 用 desktop-kit 的 `kit-installer` 生成到
+  `src-tauri/gen/installer.nsh`（不提交）。应用内更新时它还会最多等 10 秒，让旧进程先退完。
 - **界面**：`state/update.ts`（`run`：idle / downloading / installing / failed）、`components/UpdateDialog.tsx`（版本号、更新说明、
   “下载并安装” / “打开发布页” / “稍后”，下载进度与“取消下载”，失败时“重试” / “打开发布页”）。何时检查不变：`set.auto-update`
   启动时检查（失败静默），设置页“立即检查”。

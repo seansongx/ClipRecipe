@@ -473,6 +473,7 @@ name = "cliprecipe"
 version = "0.2.0"
 dependencies = [
  "flate2",
+ "kit-installer",
  "kit-update",
  "objc2",
  "objc2-app-kit",
@@ -1942,9 +1943,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit-installer"
+version = "0.1.0"
+source = "git+https://github.com/seansongx/desktop-kit?rev=cf256746916e0b4d877b41753c9a27e7ce839d69#cf256746916e0b4d877b41753c9a27e7ce839d69"
+
+[[package]]
 name = "kit-update"
 version = "0.1.0"
-source = "git+https://github.com/seansongx/desktop-kit?rev=7176fcb56de15d3f974f718cade2f2152a0e1473#7176fcb56de15d3f974f718cade2f2152a0e1473"
+source = "git+https://github.com/seansongx/desktop-kit?rev=cf256746916e0b4d877b41753c9a27e7ce839d69#cf256746916e0b4d877b41753c9a27e7ce839d69"
 dependencies = [
  "base64 0.23.1",
  "log",

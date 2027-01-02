@@ -70,7 +70,8 @@
           "SimpChinese",
           "English"
         ],
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "installerHooks": "./gen/installer.nsh"
       }
     },
     "macOS": {

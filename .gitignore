@@ -7,6 +7,8 @@ Thumbs.db
 # Tauri / Rust
 src-tauri/target/
 src-tauri/gen/schemas/
+# build.rs 生成的安装脚本
+src-tauri/gen/installer.nsh
 
 # FFmpeg 二进制不入库
 src-tauri/binaries/
